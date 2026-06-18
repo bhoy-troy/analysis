@@ -271,3 +271,34 @@ def get_health_status(score):
         return "Fair", "🟠", "darkorange"
     else:
         return "Poor", "🔴", "red"
+
+
+# ─── Power Triangle Calculations ──────────────────────────────────────────────
+
+
+def calculate_kva_from_kw_kvar(kw: float, kvar: float) -> float | None:
+    """
+    Calculate apparent power (kVA) from real and reactive power.
+
+    Formula: kVA = √(kW² + kVAr²)
+
+    Args:
+        kw: Real power in kilowatts
+        kvar: Reactive power in kilovolt-amperes reactive
+
+    Returns:
+        Apparent power in kVA, or None if inputs invalid
+
+    Example:
+        >>> calculate_kva_from_kw_kvar(300, 400)
+        500.0  # 3-4-5 right triangle
+    """
+    # Validate inputs
+    if kw < 0 or kvar < 0:
+        return None
+
+    # Calculate using Pythagorean theorem
+    import math
+
+    kva = math.sqrt(kw**2 + kvar**2)
+    return kva
