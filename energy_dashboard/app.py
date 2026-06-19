@@ -134,6 +134,14 @@ def handle_oauth_callback():
             cookie_manager.delete("oauth_state")
             cookie_manager.delete("code_verifier")
 
+            # Clear OAuth temporary data from session state
+            if "oauth_url" in st.session_state:
+                del st.session_state.oauth_url
+            if "oauth_state_value" in st.session_state:
+                del st.session_state.oauth_state_value
+            if "oauth_code_verifier" in st.session_state:
+                del st.session_state.oauth_code_verifier
+
             # Clear query parameters
             try:
                 st.query_params.clear()
@@ -205,21 +213,27 @@ def login_page():
     )
 
     try:
-        # Generate authorization URL
-        oauth_client = st.session_state.oauth_client
-        auth_url, state, code_verifier = oauth_client.get_authorization_url()
+        # Generate authorization URL only once per session
+        if "oauth_url" not in st.session_state:
+            oauth_client = st.session_state.oauth_client
+            auth_url, state, code_verifier = oauth_client.get_authorization_url()
 
-        # Store state and code verifier in cookies (session state is lost on redirect)
-        cookie_manager.set("oauth_state", state, expires_at=datetime.now(UTC) + timedelta(minutes=10))
-        cookie_manager.set("code_verifier", code_verifier, expires_at=datetime.now(UTC) + timedelta(minutes=10))
+            # Store in session state
+            st.session_state.oauth_url = auth_url
+            st.session_state.oauth_state_value = state
+            st.session_state.oauth_code_verifier = code_verifier
 
-        logger.info(f"Generated Keycloak login URL: {auth_url[:50]}...")
+            # Store state and code verifier in cookies (session state is lost on redirect)
+            cookie_manager.set("oauth_state", state, expires_at=datetime.now(UTC) + timedelta(minutes=10))
+            cookie_manager.set("code_verifier", code_verifier, expires_at=datetime.now(UTC) + timedelta(minutes=10))
+
+            logger.info(f"Generated Keycloak login URL: {auth_url[:50]}...")
 
         # Use st.link_button to redirect (Streamlit 1.29+)
         # This is the proper way to handle redirects in Streamlit
         st.link_button(
             "🔐 Sign in with Keycloak",
-            auth_url,
+            st.session_state.oauth_url,
             type="primary",
         )
 
@@ -247,7 +261,16 @@ def logout():
 
     # Clear session state
     st.session_state.authenticated = False
-    for key in ["access_token", "refresh_token", "id_token", "username", "user_email"]:
+    for key in [
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "username",
+        "user_email",
+        "oauth_url",
+        "oauth_state_value",
+        "oauth_code_verifier",
+    ]:
         if key in st.session_state:
             del st.session_state[key]
 
