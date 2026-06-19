@@ -12,6 +12,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import extra_streamlit_components as stx
 import streamlit as st
 
 # Add parent directory to path to import utils
@@ -58,6 +59,11 @@ def init_oauth_client():
 
 def handle_oauth_callback():
     """Handle OAuth callback with authorization code."""
+    # Initialize cookie manager
+    import extra_streamlit_components as stx
+
+    cookie_manager = stx.CookieManager()
+
     # Get query parameters
     try:
         query_params = st.query_params
@@ -77,17 +83,25 @@ def handle_oauth_callback():
 
         logger.info(f"Received OAuth callback with code: {code[:20]}...")
 
+        # Get state and code_verifier from cookies (since session state is lost on redirect)
+        stored_state = cookie_manager.get("oauth_state")
+        code_verifier = cookie_manager.get("code_verifier")
+
         # Verify state matches (CSRF protection)
-        if state != st.session_state.get("oauth_state"):
-            logger.warning("State mismatch in OAuth callback - possible CSRF attack")
+        if state != stored_state:
+            logger.warning(f"State mismatch in OAuth callback - Expected: {stored_state}, Got: {state}")
             st.error("❌ Security error: Invalid state parameter")
+            st.info("Please try logging in again.")
+            # Clear cookies
+            cookie_manager.delete("oauth_state")
+            cookie_manager.delete("code_verifier")
             st.stop()
 
-        # Get code verifier from session
-        code_verifier = st.session_state.get("code_verifier")
+        # Check code verifier
         if not code_verifier:
-            logger.error("No code verifier found in session")
+            logger.error("No code verifier found in cookies")
             st.error("❌ Session error: Missing code verifier")
+            st.info("Please try logging in again. Make sure cookies are enabled.")
             st.stop()
 
         try:
@@ -109,11 +123,9 @@ def handle_oauth_callback():
             st.session_state.user_email = user_info.get("email")
             st.session_state.username = user_info.get("preferred_username")
 
-            # Clear OAuth temporary data
-            if "oauth_state" in st.session_state:
-                del st.session_state.oauth_state
-            if "code_verifier" in st.session_state:
-                del st.session_state.code_verifier
+            # Clear OAuth temporary data from cookies
+            cookie_manager.delete("oauth_state")
+            cookie_manager.delete("code_verifier")
 
             # Clear query parameters
             try:
@@ -160,73 +172,59 @@ def login_page():
         """
     )
 
-    if st.button("🔐 Sign in with Keycloak", type="primary", use_container_width=True):
-        try:
-            # Generate authorization URL
-            oauth_client = st.session_state.oauth_client
-            auth_url, state, code_verifier = oauth_client.get_authorization_url()
+    try:
+        # Generate authorization URL
+        oauth_client = st.session_state.oauth_client
+        auth_url, state, code_verifier = oauth_client.get_authorization_url()
 
-            # Store state and code verifier in session
-            st.session_state.oauth_state = state
-            st.session_state.code_verifier = code_verifier
+        # Store state and code verifier in cookies (session state is lost on redirect)
+        cookie_manager = stx.CookieManager()
+        cookie_manager.set("oauth_state", state, expires_at=datetime.now(UTC) + timedelta(minutes=10))
+        cookie_manager.set("code_verifier", code_verifier, expires_at=datetime.now(UTC) + timedelta(minutes=10))
 
-            logger.info(f"Redirecting user to Keycloak login: {auth_url[:50]}...")
+        logger.info(f"Generated Keycloak login URL: {auth_url[:50]}...")
 
-            # Display redirect message
-            st.info("🔄 Redirecting to Keycloak login page...")
+        # Use st.link_button to redirect (Streamlit 1.29+)
+        # This is the proper way to handle redirects in Streamlit
+        st.link_button(
+            "🔐 Sign in with Keycloak",
+            auth_url,
+            type="primary",
+        )
 
-            # Redirect using JavaScript
-            st.markdown(
-                f"""
-                <meta http-equiv="refresh" content="0; url={auth_url}">
-                <script>
-                    window.location.href = "{auth_url}";
-                </script>
-                """,
-                unsafe_allow_html=True,
-            )
+        st.info("👆 Click the button above to sign in with Keycloak")
 
-        except Exception as e:
-            logger.error(f"Failed to generate authorization URL: {e}")
-            st.error(f"❌ Error: {e}")
+        st.markdown("---")
+        st.caption("You will be redirected to the Keycloak login page where you can enter your credentials securely.")
+
+    except Exception as e:
+        logger.error(f"Failed to generate authorization URL: {e}")
+        st.error(f"❌ Error: {e}")
 
 
 def logout():
-    """Logout user and redirect to Keycloak logout."""
+    """Logout user from the app."""
     username = st.session_state.get("username", "unknown")
     logger.info(f"Logout initiated for user: {username}")
 
     try:
-        # Get logout URL from Keycloak
+        # Revoke tokens in Keycloak
         oauth_client = st.session_state.oauth_client
-        logout_url = oauth_client.logout(st.session_state.get("refresh_token"))
-
-        logger.info(f"Redirecting to Keycloak logout URL")
-
-        # Clear session state
-        st.session_state.authenticated = False
-        for key in ["access_token", "refresh_token", "id_token", "username", "user_email"]:
-            if key in st.session_state:
-                del st.session_state[key]
-
-        # Redirect to Keycloak logout
-        st.markdown(
-            f"""
-            <meta http-equiv="refresh" content="0; url={logout_url}">
-            <script>
-                window.location.href = "{logout_url}";
-            </script>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        st.info("🔄 Logging out...")
-
+        oauth_client.logout(st.session_state.get("refresh_token"))
+        logger.info("Tokens revoked in Keycloak")
     except Exception as e:
-        logger.error(f"Logout error: {e}")
-        # Clear session anyway
-        st.session_state.authenticated = False
-        st.rerun()
+        logger.warning(f"Token revocation failed (continuing anyway): {e}")
+
+    # Clear session state
+    st.session_state.authenticated = False
+    for key in ["access_token", "refresh_token", "id_token", "username", "user_email"]:
+        if key in st.session_state:
+            del st.session_state[key]
+
+    logger.info(f"User {username} logged out")
+
+    # Rerun to show login page
+    st.rerun()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -260,7 +258,7 @@ elif "username" in st.session_state:
 
 st.sidebar.markdown("---")
 
-if st.sidebar.button("🚪 Logout", use_container_width=True):
+if st.sidebar.button("🚪 Logout", width='stretch'):
     logout()
 
 # Main content
