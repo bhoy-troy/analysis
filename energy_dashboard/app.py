@@ -23,8 +23,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-from utils.auth import KeycloakAuthenticator
 from utils.dynamodb import get_table, parse_data, query_by_gateway_and_timestamp
+from utils.keycloak_oauth import KeycloakOAuth
 from utils.tariffs import INDUSTRIAL_LEU_TARIFF
 
 MIC_DEFAULT = 290
@@ -38,6 +38,124 @@ cookie_manager = stx.CookieManager()
 
 
 # ── Authentication ────────────────────────────────────────────────────────────
+def init_oauth_client():
+    """Initialize OAuth client and store in session state."""
+    if "oauth_client" not in st.session_state:
+        try:
+            st.session_state.oauth_client = KeycloakOAuth()
+            logger.info("OAuth client initialized")
+        except ValueError as e:
+            logger.error(f"OAuth configuration error: {e}")
+            st.error(f"❌ Configuration error: {e}")
+            st.info(
+                """
+                Please configure the following in your `.env` file:
+                ```
+                KEYCLOAK_SERVER_URL=https://lemur-10.cloud-iam.com/auth
+                KEYCLOAK_REALM=creim
+                KEYCLOAK_CLIENT_ID=your-client-id
+                KEYCLOAK_REDIRECT_URI=http://localhost:8501
+                ```
+                """
+            )
+            st.stop()
+
+
+def handle_oauth_callback():
+    """Handle OAuth callback with authorization code."""
+    # Get query parameters
+    try:
+        query_params = st.query_params
+    except AttributeError:
+        # Fallback for older Streamlit versions
+        query_params = st.experimental_get_query_params()
+
+    # Check if we have an authorization code
+    if "code" in query_params:
+        code = query_params["code"]
+        if isinstance(code, list):
+            code = code[0]
+
+        state = query_params.get("state", [None])
+        if isinstance(state, list):
+            state = state[0]
+
+        logger.info(f"Received OAuth callback with code: {code[:20]}...")
+
+        # Get state and code_verifier from cookies (since session state is lost on redirect)
+        stored_state = cookie_manager.get("oauth_state")
+        code_verifier = cookie_manager.get("code_verifier")
+
+        # Verify state matches (CSRF protection)
+        if state != stored_state:
+            logger.warning(f"State mismatch in OAuth callback - Expected: {stored_state}, Got: {state}")
+            st.error("❌ Security error: Invalid state parameter")
+            st.info("Please try logging in again.")
+            # Clear cookies
+            cookie_manager.delete("oauth_state")
+            cookie_manager.delete("code_verifier")
+            st.stop()
+
+        # Check code verifier
+        if not code_verifier:
+            logger.error("No code verifier found in cookies")
+            st.error("❌ Session error: Missing code verifier")
+            st.info("Please try logging in again. Make sure cookies are enabled.")
+            st.stop()
+
+        try:
+            # Exchange code for token
+            oauth_client = st.session_state.oauth_client
+            token_response = oauth_client.exchange_code_for_token(code, code_verifier)
+
+            logger.info("Successfully exchanged authorization code for access token")
+
+            # Get user info
+            user_info = oauth_client.get_user_info()
+            logger.info(f"Retrieved user info: {user_info.get('email', 'unknown')}")
+
+            # Store in session state
+            st.session_state.authenticated = True
+            st.session_state.access_token = token_response["access_token"]
+            st.session_state.refresh_token = token_response.get("refresh_token")
+            st.session_state.id_token = token_response.get("id_token")
+            st.session_state.user_email = user_info.get("email")
+            st.session_state.username = user_info.get("preferred_username")
+
+            # Set cookie with current timestamp (expires in 60 minutes)
+            login_timestamp = str(datetime.now(UTC).timestamp())
+            cookie_manager.set(
+                "energy_auth",
+                login_timestamp,
+                expires_at=datetime.now(UTC) + timedelta(minutes=60),
+            )
+
+            # Clear OAuth temporary data from cookies
+            cookie_manager.delete("oauth_state")
+            cookie_manager.delete("code_verifier")
+
+            # Clear query parameters
+            try:
+                st.query_params.clear()
+            except AttributeError:
+                st.experimental_set_query_params()
+
+            logger.info(f"User authenticated via OAuth: {st.session_state.user_email}")
+            st.success("✅ Authentication successful!")
+            st.rerun()
+
+        except Exception as e:
+            logger.error(f"Token exchange failed: {e}")
+            st.error(f"❌ Authentication failed: {e}")
+            if st.button("Try Again"):
+                try:
+                    st.query_params.clear()
+                except AttributeError:
+                    st.experimental_set_query_params()
+                st.rerun()
+            st.stop()
+
+
 def check_authentication():
     """Check if user is authenticated via session state or cookie."""
     # First check session state
@@ -72,166 +190,66 @@ def check_authentication():
 
 
 def login_page():
-    """Display login page with Keycloak authentication."""
+    """Display login page with redirect to Keycloak."""
     st.title("🔒 Energy Dashboard Login")
-    st.markdown("Please enter your Keycloak credentials to access the dashboard")
+    st.markdown("Sign in with Keycloak to access the dashboard")
 
-    # Custom CSS for green login button
-    st.markdown(
+    st.info(
         """
-        <style>
-        /* Target the login form submit button */
-        div.stForm button[type="submit"],
-        div.stForm button[kind="primaryFormSubmit"],
-        div.stForm button[kind="formSubmit"] {
-            background-color: #10b981 !important;
-            color: white !important;
-            border: none !important;
-        }
-        div.stForm button[type="submit"]:hover,
-        div.stForm button[kind="primaryFormSubmit"]:hover,
-        div.stForm button[kind="formSubmit"]:hover {
-            background-color: #059669 !important;
-            color: white !important;
-        }
-        /* Additional selector for Streamlit's button class */
-        .stForm button {
-            background-color: #10b981 !important;
-            color: white !important;
-        }
-        .stForm button:hover {
-            background-color: #059669 !important;
-        }
-        </style>
-    """,
-        unsafe_allow_html=True,
+        **You will be redirected to the Keycloak login page**
+
+        ✓ Secure authentication via OAuth 2.0
+        ✓ Your credentials never enter this application
+        ✓ Industry-standard authentication protocol
+        """
     )
 
-    with st.form("login_form"):
-        username = st.text_input("Username", key="login_username")
-        password = st.text_input("Password", type="password", key="login_password")
-        submit = st.form_submit_button("Login", width='stretch')
+    try:
+        # Generate authorization URL
+        oauth_client = st.session_state.oauth_client
+        auth_url, state, code_verifier = oauth_client.get_authorization_url()
 
-        if submit:
-            if not username or not password:
-                logger.warning("Login attempt with missing credentials")
-                st.error("❌ Please enter both username and password")
-            else:
-                try:
-                    logger.info(f"Login attempt for user: {username}")
-                    # Initialize Keycloak authenticator
-                    auth = KeycloakAuthenticator()
+        # Store state and code verifier in cookies (session state is lost on redirect)
+        cookie_manager.set("oauth_state", state, expires_at=datetime.now(UTC) + timedelta(minutes=10))
+        cookie_manager.set("code_verifier", code_verifier, expires_at=datetime.now(UTC) + timedelta(minutes=10))
 
-                    # Authenticate with Keycloak
-                    token_response = auth.authenticate_password(username, password)
-                    logger.info(f"Keycloak authentication successful for user: {username}")
+        logger.info(f"Generated Keycloak login URL: {auth_url[:50]}...")
 
-                    # Set session state
-                    st.session_state.authenticated = True
-                    st.session_state.keycloak_auth = auth
-                    st.session_state.access_token = token_response["access_token"]
-                    st.session_state.username = username
+        # Use st.link_button to redirect (Streamlit 1.29+)
+        # This is the proper way to handle redirects in Streamlit
+        st.link_button(
+            "🔐 Sign in with Keycloak",
+            auth_url,
+            type="primary",
+        )
 
-                    # Get user info if available
-                    try:
-                        user_info = auth.get_user_info()
-                        st.session_state.user_email = user_info.get("email", username)
-                        logger.info(f"Retrieved user info for: {st.session_state.user_email}")
-                    except Exception as e:
-                        st.session_state.user_email = username
-                        logger.warning(f"Could not retrieve user info: {e}")
+        st.markdown("---")
+        st.caption("Click the button above to sign in. You will be redirected to the Keycloak login page.")
 
-                    # Set cookie with current timestamp (expires in 60 minutes)
-                    login_timestamp = str(datetime.now(UTC).timestamp())
-                    cookie_manager.set(
-                        "energy_auth",
-                        login_timestamp,
-                        expires_at=datetime.now(UTC) + timedelta(minutes=60),
-                    )
-                    logger.info(f"Authentication cookie set for user: {username}")
-
-                    st.success("✅ Login successful!")
-                    st.rerun()
-
-                except ValueError as e:
-                    logger.error(f"Configuration error during login: {e}")
-                    st.error(f"❌ Configuration error: {e}")
-                    st.info("Please ensure Keycloak is properly configured in the .env file")
-                except Exception as e:
-                    error_msg = str(e)
-                    logger.error(f"Authentication failed for user {username}: {error_msg}")
-                    st.error(f"❌ Authentication failed: {error_msg}")
-
-                    # Provide specific guidance based on error
-                    if "Account is not fully set up" in error_msg:
-                        st.warning("⚠️ **Your Keycloak account needs to be configured**")
-                        st.markdown("""
-                        **Required fixes in Keycloak Admin Console:**
-                        1. Set password as **permanent** (not temporary)
-                        2. Enable **Email Verified**
-                        3. Clear all **Required Actions**
-                        4. Ensure user is **Enabled**
-
-                        **Don't have admin access?** Contact your Keycloak administrator to:
-                        - Reset your password as permanent
-                        - Mark your email as verified
-                        - Remove any pending required actions
-                        """)
-                        with st.expander("📖 Detailed Instructions"):
-                            st.markdown("""
-                            ### Access Keycloak Admin Console:
-                            - URL: https://lemur-10.cloud-iam.com/auth/admin
-                            - Realm: **creim**
-
-                            ### Fix User Account:
-                            1. Navigate to: Users → [Your Username]
-                            2. **Credentials Tab:**
-                               - Click "Reset Password"
-                               - Enter new password
-                               - Toggle "Temporary" to **OFF**
-                               - Save
-                            3. **Details Tab:**
-                               - Set "Email Verified" to **ON**
-                               - Ensure "Enabled" is **ON**
-                               - Save
-                            4. **Required User Actions:**
-                               - Remove all pending actions
-                               - Save
-
-                            See `fix_keycloak_user.md` for complete guide.
-                            """)
-                    elif "invalid_client" in error_msg:
-                        st.info("❌ Client credentials are incorrect. Check KEYCLOAK_CLIENT_ID and KEYCLOAK_CLIENT_SECRET in .env")
-                    elif "Unauthorized" in error_msg or "401" in error_msg:
-                        st.info("❌ Invalid username or password")
-                    else:
-                        st.info("Please check your username and password")
+    except Exception as e:
+        logger.error(f"Failed to generate authorization URL: {e}")
+        st.error(f"❌ Error: {e}")
+        st.info("Please ensure Keycloak is properly configured in the .env file")
 
 
 def logout():
-    """Logout user from Keycloak and clear authentication cookie."""
+    """Logout user from Keycloak and clear session."""
     username = st.session_state.get("username", "unknown")
     logger.info(f"Logout initiated for user: {username}")
 
-    # Logout from Keycloak if auth object exists
-    if "keycloak_auth" in st.session_state and st.session_state.keycloak_auth:
-        try:
-            st.session_state.keycloak_auth.logout()
-            logger.info(f"Keycloak tokens revoked for user: {username}")
-        except Exception as e:
-            logger.warning(f"Keycloak logout failed (ignoring): {e}")
-            pass  # Ignore logout errors
+    # Revoke tokens in Keycloak
+    try:
+        oauth_client = st.session_state.oauth_client
+        oauth_client.logout(st.session_state.get("refresh_token"))
+        logger.info(f"Keycloak tokens revoked for user: {username}")
+    except Exception as e:
+        logger.warning(f"Token revocation failed (continuing anyway): {e}")
 
     # Clear session state
     st.session_state.authenticated = False
-    if "keycloak_auth" in st.session_state:
-        del st.session_state.keycloak_auth
-    if "access_token" in st.session_state:
-        del st.session_state.access_token
-    if "username" in st.session_state:
-        del st.session_state.username
-    if "user_email" in st.session_state:
-        del st.session_state.user_email
+    for key in ["access_token", "refresh_token", "id_token", "username", "user_email"]:
+        if key in st.session_state:
+            del st.session_state[key]
 
     # Clear the authentication cookie
     cookie_manager.delete("energy_auth")
@@ -239,6 +257,12 @@ def logout():
 
     st.rerun()
 
+
+# Initialize OAuth client
+init_oauth_client()
+
+# Handle OAuth callback if present
+handle_oauth_callback()
 
 # Check authentication
 if not check_authentication():
