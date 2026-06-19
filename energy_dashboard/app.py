@@ -495,7 +495,10 @@ mic_pct = (peak_kw / MIC) * 100 if peak_kw else None
 demand_risk = peak_kw >= (demand_warning_pct / 100 * MIC) if peak_kw else False
 pf_risk = avg_pf < pf_target if avg_pf else False
 
-logger.info(f"KPIs - Peak kW: {peak_kw:.2f if peak_kw else 'N/A'}, Peak kVA: {peak_kva:.2f if peak_kva else 'N/A'}, Avg PF: {avg_pf:.3f if avg_pf else 'N/A'}")
+peak_kw_str = f"{peak_kw:.2f}" if peak_kw else "N/A"
+peak_kva_str = f"{peak_kva:.2f}" if peak_kva else "N/A"
+avg_pf_str = f"{avg_pf:.3f}" if avg_pf else "N/A"
+logger.info(f"KPIs - Peak kW: {peak_kw_str}, Peak kVA: {peak_kva_str}, Avg PF: {avg_pf_str}")
 if demand_risk:
     logger.warning(f"Demand risk detected: {peak_kw:.1f} kW exceeds {demand_warning_pct}% of MIC ({MIC} kW)")
 if pf_risk:
