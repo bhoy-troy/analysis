@@ -11,6 +11,7 @@ import streamlit as st
 # Add parent directory to path to import utils
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from utils.auth import KeycloakAuthenticator
 from utils.dynamodb import get_table, parse_data, query_by_gateway_and_timestamp
 from utils.tariffs import INDUSTRIAL_LEU_TARIFF
 
@@ -18,14 +19,11 @@ MIC_DEFAULT = 290
 # 69a58037-ff2b-5a9c-8fe2-9adf3d3b08a2
 GATEWAY_ID = "69a58037-ff2b-5a9c-8fe2-9adf3d3b08a2"  # Fixed gateway ID
 
-# Authentication credentials
-USERNAME = "energy"
-PASSWORD = "energy"
-
 st.set_page_config(page_title="Energy Dashboard", layout="wide")
 
 # Initialize cookie manager
 cookie_manager = stx.CookieManager()
+
 
 # ── Authentication ────────────────────────────────────────────────────────────
 def check_authentication():
@@ -59,12 +57,13 @@ def check_authentication():
 
 
 def login_page():
-    """Display login page."""
+    """Display login page with Keycloak authentication."""
     st.title("🔒 Energy Dashboard Login")
-    st.markdown("Please enter your credentials to access the dashboard")
+    st.markdown("Please enter your Keycloak credentials to access the dashboard")
 
     # Custom CSS for green login button
-    st.markdown("""
+    st.markdown(
+        """
         <style>
         /* Target the login form submit button */
         div.stForm button[type="submit"],
@@ -89,7 +88,9 @@ def login_page():
             background-color: #059669 !important;
         }
         </style>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
     with st.form("login_form"):
         username = st.text_input("Username", key="login_username")
@@ -97,27 +98,67 @@ def login_page():
         submit = st.form_submit_button("Login", use_container_width=True)
 
         if submit:
-            if username == USERNAME and password == PASSWORD:
-                # Set session state
-                st.session_state.authenticated = True
-
-                # Set cookie with current timestamp (expires in 60 minutes)
-                login_timestamp = str(datetime.now(UTC).timestamp())
-                cookie_manager.set(
-                    "energy_auth",
-                    login_timestamp,
-                    expires_at=datetime.now(UTC) + timedelta(minutes=60),
-                )
-
-                st.success("✅ Login successful!")
-                st.rerun()
+            if not username or not password:
+                st.error("❌ Please enter both username and password")
             else:
-                st.error("❌ Invalid username or password")
+                try:
+                    # Initialize Keycloak authenticator
+                    auth = KeycloakAuthenticator()
+
+                    # Authenticate with Keycloak
+                    token_response = auth.authenticate_password(username, password)
+
+                    # Set session state
+                    st.session_state.authenticated = True
+                    st.session_state.keycloak_auth = auth
+                    st.session_state.access_token = token_response["access_token"]
+                    st.session_state.username = username
+
+                    # Get user info if available
+                    try:
+                        user_info = auth.get_user_info()
+                        st.session_state.user_email = user_info.get("email", username)
+                    except Exception:
+                        st.session_state.user_email = username
+
+                    # Set cookie with current timestamp (expires in 60 minutes)
+                    login_timestamp = str(datetime.now(UTC).timestamp())
+                    cookie_manager.set(
+                        "energy_auth",
+                        login_timestamp,
+                        expires_at=datetime.now(UTC) + timedelta(minutes=60),
+                    )
+
+                    st.success("✅ Login successful!")
+                    st.rerun()
+
+                except ValueError as e:
+                    st.error(f"❌ Configuration error: {e}")
+                    st.info("Please ensure Keycloak is properly configured in the .env file")
+                except Exception as e:
+                    st.error(f"❌ Authentication failed: {str(e)}")
+                    st.info("Please check your username and password")
 
 
 def logout():
-    """Logout user and clear authentication cookie."""
+    """Logout user from Keycloak and clear authentication cookie."""
+    # Logout from Keycloak if auth object exists
+    if "keycloak_auth" in st.session_state and st.session_state.keycloak_auth:
+        try:
+            st.session_state.keycloak_auth.logout()
+        except Exception:
+            pass  # Ignore logout errors
+
+    # Clear session state
     st.session_state.authenticated = False
+    if "keycloak_auth" in st.session_state:
+        del st.session_state.keycloak_auth
+    if "access_token" in st.session_state:
+        del st.session_state.access_token
+    if "username" in st.session_state:
+        del st.session_state.username
+    if "user_email" in st.session_state:
+        del st.session_state.user_email
 
     # Clear the authentication cookie
     cookie_manager.delete("energy_auth")
@@ -228,8 +269,14 @@ with st.sidebar.expander("📋 View Tariff Rates"):
     st.markdown("- **Night**: 23:00 - 08:00")
     st.markdown("- **Peak**: 08:00-11:00, 17:00-20:00 (verify)")
 
-# Logout button at bottom of sidebar
+# User info and logout button at bottom of sidebar
 st.sidebar.markdown("---")
+st.sidebar.markdown("### 👤 User")
+if "user_email" in st.session_state:
+    st.sidebar.info(f"Logged in as: {st.session_state.user_email}")
+elif "username" in st.session_state:
+    st.sidebar.info(f"Logged in as: {st.session_state.username}")
+
 if st.sidebar.button("🚪 Logout", use_container_width=True):
     logout()
 
@@ -330,6 +377,16 @@ df = df.dropna(subset=[m for m in METRICS if m in df.columns], how="all")
 if "Total kW" in df.columns:
     df["Max Demand kW"] = (df["Total kW"] / df["Total kW"].max()) * MIC
 
+# ── Store data in session state for other pages ──────────────────────────────
+st.session_state.df = df
+st.session_state.raw = raw
+st.session_state.data_loaded = True
+st.session_state.start_date = start_date
+st.session_state.end_date = end_date
+st.session_state.MIC = MIC
+st.session_state.demand_warning_pct = demand_warning_pct
+st.session_state.pf_target = pf_target
+
 # ── KPI tiles ─────────────────────────────────────────────────────────────────
 peak_kw = df["Total kW"].max() if "Total kW" in df.columns else None
 peak_kva = df["Total kVA"].max() if "Total kVA" in df.columns else None
@@ -378,50 +435,26 @@ tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs(
 
 # ── Tab 1: Energy Overview ────────────────────────────────────────────────────
 with tab1:
-    st.subheader("Energy profile — kW, kVA, kVAr & Max Demand")
+    st.subheader(f"Energy profile — kW, kVA, kVAr & Max Demand (MIC: {MIC} kW)")
     fig = go.Figure()
 
-    # kW split into normal (blue) and high-demand (red)
-    if "Total kW" in df.columns:
-        threshold = MIC * demand_warning_pct / 100
-        df["kW_normal"] = df["Total kW"].where(df["Total kW"] < threshold)
-        df["kW_high"] = df["Total kW"].where(df["Total kW"] >= threshold)
-
-        fig.add_trace(
-            go.Scatter(
-                x=df["timestamp"],
-                y=df["kW_normal"],
-                name="kW (normal)",
-                mode="lines",
-                line={"color": "#3B82F6", "width": 2},
-            )
-        )
-        fig.add_trace(
-            go.Scatter(
-                x=df["timestamp"],
-                y=df["kW_high"],
-                name="kW (high demand)",
-                mode="lines",
-                line={"color": "#EF4444", "width": 3},
-            )
-        )
-
-    # Remaining traces
-    for col, dash in [("Total kVA", "solid"), ("Total kVAr", "solid"), ("Max Demand kW", "dash")]:
+    # Add all power traces
+    for col, display_name, dash, width, color in [
+        ("Total kW", "kW Real Power", "solid", 2, "#3B82F6"),
+        ("Total kVA", "kVA Apparent", "solid", 2, None),
+        ("Total kVAr", "kVAr Reactive", "solid", 2, None),
+        ("Max Demand kW", "Max Demand kW", "dash", 2, None),
+    ]:
         if col in df.columns:
-            fig.add_trace(
-                go.Scatter(x=df["timestamp"], y=df[col], name=col, mode="lines", line={"width": 2, "dash": dash})
-            )
+            trace_config = {"x": df["timestamp"], "y": df[col], "name": display_name, "mode": "lines", "line": {"width": width, "dash": dash}}
+            if color:
+                trace_config["line"]["color"] = color
+            fig.add_trace(go.Scatter(**trace_config))
 
-    # MIC and warning lines
-    fig.add_hline(
-        y=MIC,
-        line_dash="dot",
-        line_color="red",
-        line_width=2,
-        annotation_text=f"MIC {MIC} kW",
-        annotation_position="top left",
-    )
+    # Calculate threshold for background shading
+    threshold = MIC * demand_warning_pct / 100
+
+    # Warning line
     fig.add_hline(
         y=MIC * demand_warning_pct / 100,
         line_dash="dot",
@@ -477,117 +510,214 @@ with tab1:
     )
     st.plotly_chart(fig, use_container_width=True)
 
-    # Daily Summary Table
+    # Add explanation of metrics
+    with st.expander("ℹ️ Understanding Power Metrics"):
+        st.markdown(
+            f"""
+        ### Power Metrics Explained
+
+        **kW Real Power** (blue line)
+        - Power that does actual work (runs equipment, produces heat, etc.)
+        - This is what you primarily pay for in your energy bill
+        - Measured in kilowatts (kW)
+        - Shown as a continuous blue line throughout the timeline
+        - High demand periods are indicated by:
+          - Red shaded background when exceeding {demand_warning_pct}% threshold ({MIC * demand_warning_pct / 100:.1f} kW)
+          - Warning annotations (⚠️) in the shaded regions
+        - Exceeding the warning threshold may incur additional charges or penalties
+
+        **kVA Apparent**
+        - Total power supplied by the utility (combination of real and reactive power)
+        - Measured in kilovolt-amperes (kVA)
+        - Always greater than or equal to kW Real Power
+        - Formula: kVA² = kW² + kVAr²
+        - Many industrial tariffs include kVA-based capacity charges
+        - The difference between kVA and kW indicates inefficiency (reactive power)
+
+        **kVAr Reactive**
+        - Power that oscillates between source and load (doesn't do useful work)
+        - Measured in kilovolt-amperes reactive (kVAr)
+        - Required for magnetic fields in motors, transformers, and inductive equipment
+        - Increases current flow without contributing to actual work
+        - Higher kVAr = lower power factor = potential utility penalties
+        - Can be reduced with power factor correction capacitors
+
+        **MIC (Maximum Import Capacity)** - **{MIC} kW** (shown in chart title)
+        - Maximum power you're contracted to draw from the grid
+        - Set by your utility contract and electrical infrastructure
+        - Exceeding MIC may result in:
+          - Penalty charges
+          - Automatic circuit breaker trips
+          - Contract violations
+          - Demand for infrastructure upgrades
+        - Currently set to: **{MIC} kW**
+        - Configured in sidebar settings
+
+        **Warning Threshold** - Orange dotted line at **{MIC * demand_warning_pct / 100:.1f} kW** ({demand_warning_pct}% of MIC)
+        - Early warning level before approaching MIC limit
+        - Indicates high demand periods requiring attention
+        - Red shaded regions show when load exceeded this threshold
+        - Adjust threshold in sidebar Configuration
+
+        **Max Demand kW** (dashed line)
+        - Normalized demand as percentage of maximum capacity
+        - Shows demand relative to peak consumption in the dataset
+        - Helps identify demand patterns and trends
+
+        ---
+
+        **Relationship Between Metrics:**
+        ```
+        Power Factor (PF) = kW / kVA
+        kVA² = kW² + kVAr²
+        Phase Angle (θ) = arctan(kVAr / kW)
+        ```
+
+        **Ideal Targets:**
+        - Power Factor ≥ 0.90 (minimize kVAr)
+        - Peak kW < {demand_warning_pct}% of MIC ({MIC * demand_warning_pct / 100:.1f} kW)
+        - Consistent load profile (avoid sudden spikes)
+        """
+        )
+
+
+    # Hourly Summary Table
     st.markdown("---")
-    st.subheader("📅 Daily Energy Summary")
+    st.subheader("⏰ Hourly Energy Summary")
 
     if "Total kW" in df.columns:
-        # Add date column
+        # Add date and hour columns
         df_summary = df.copy()
         df_summary["date"] = df_summary["timestamp"].dt.date
+        df_summary["hour"] = df_summary["timestamp"].dt.hour
+
+        # Get list of unique dates for the dropdown
+        available_dates = sorted(df_summary["date"].unique())
+
+        # Date selector
+        selected_date = st.selectbox(
+            "📅 Select Date:",
+            options=available_dates,
+            format_func=lambda x: x.strftime("%Y-%m-%d (%A)"),
+            index=len(available_dates) - 1,  # Default to most recent date
+        )
+
+        # Filter data for selected date
+        df_day = df_summary[df_summary["date"] == selected_date].copy()
 
         # Calculate time differences for energy calculation
-        df_summary["time_diff_hours"] = df_summary["timestamp"].diff().dt.total_seconds() / 3600
-        df_summary.loc[df_summary["time_diff_hours"] < 0, "time_diff_hours"] = 0
-        df_summary.loc[df_summary["time_diff_hours"] > 1, "time_diff_hours"] = 0
+        df_day["time_diff_hours"] = df_day["timestamp"].diff().dt.total_seconds() / 3600
+        df_day.loc[df_day["time_diff_hours"] < 0, "time_diff_hours"] = 0
+        df_day.loc[df_day["time_diff_hours"] > 1, "time_diff_hours"] = 0
 
         # Calculate energy (kWh) using trapezoidal integration
-        df_summary["kWh_interval"] = df_summary["Total kW"] * df_summary["time_diff_hours"]
+        df_day["kWh_interval"] = df_day["Total kW"] * df_day["time_diff_hours"]
 
-        # Group by date and calculate daily statistics
-        daily_stats = (
-            df_summary.groupby("date")
+        # Group by hour and calculate hourly statistics
+        hourly_stats = (
+            df_day.groupby("hour")
             .agg(
                 {
-                    "kWh_interval": "sum",  # Cumulative energy
-                    "Total kW": "max",  # Peak demand
-                    "Average PF": "mean",  # Average power factor
-                    "Total kVA": "max",  # Peak apparent power
+                    "kWh_interval": "sum",  # Cumulative energy per hour
+                    "Total kW": "max",  # Peak demand per hour
+                    "Average PF": "mean",  # Average power factor per hour
+                    "Total kVA": "max",  # Peak apparent power per hour
                 }
             )
             .reset_index()
         )
 
         # Rename columns for display
-        daily_stats.columns = [
-            "Date",
-            "Cumulative Energy (kWh)",
+        hourly_stats.columns = [
+            "Hour",
+            "Total Energy (kWh)",
             "Peak Demand (kW)",
             "Avg Power Factor",
             "Peak Apparent (kVA)",
         ]
 
         # Round values
-        daily_stats["Cumulative Energy (kWh)"] = daily_stats["Cumulative Energy (kWh)"].round(1)
-        daily_stats["Peak Demand (kW)"] = daily_stats["Peak Demand (kW)"].round(1)
-        daily_stats["Avg Power Factor"] = daily_stats["Avg Power Factor"].round(3)
-        daily_stats["Peak Apparent (kVA)"] = daily_stats["Peak Apparent (kVA)"].round(1)
+        hourly_stats["Total Energy (kWh)"] = hourly_stats["Total Energy (kWh)"].round(2)
+        hourly_stats["Peak Demand (kW)"] = hourly_stats["Peak Demand (kW)"].round(1)
+        hourly_stats["Avg Power Factor"] = hourly_stats["Avg Power Factor"].round(3)
+        hourly_stats["Peak Apparent (kVA)"] = hourly_stats["Peak Apparent (kVA)"].round(1)
 
         # Add % of MIC column
-        daily_stats["Peak % of MIC"] = ((daily_stats["Peak Demand (kW)"] / MIC) * 100).round(1)
+        hourly_stats["Peak % of MIC"] = ((hourly_stats["Peak Demand (kW)"] / MIC) * 100).round(1)
 
-        # Calculate  cost using Energia tariff
-        # Split energy by time of day for accurate costing
-        df_summary["hour"] = df_summary["timestamp"].dt.hour
-        df_summary["is_day"] = df_summary["hour"].isin(INDUSTRIAL_LEU_TARIFF["day_hours"])
+        # Add time period column (Day/Night based on tariff)
+        hourly_stats["Period"] = hourly_stats["Hour"].apply(
+            lambda h: "Day" if h in INDUSTRIAL_LEU_TARIFF["day_hours"] else "Night"
+        )
 
-        # Calculate day and night energy per date
-        daily_breakdown = df_summary.groupby(["date", "is_day"])["kWh_interval"].sum().unstack(fill_value=0)
-        daily_breakdown.columns = ["Night kWh", "Day kWh"]
-        daily_breakdown = daily_breakdown.reset_index()
+        # Calculate hourly costs based on Energia Industrial (LEU) tariff
+        def calculate_hourly_cost(row):
+            kwh = row["Total Energy (kWh)"]
+            hour = row["Hour"]
 
-        # Merge with daily_stats
-        daily_stats = daily_stats.merge(daily_breakdown, left_on="Date", right_on="date", how="left").drop("date", axis=1)
-
-        # Calculate daily costs based on Energia Industrial (LEU) tariff
-        def calculate_daily_cost(row):
-            day_kwh = row["Day kWh"]
-            night_kwh = row["Night kWh"]
-            total_kwh = day_kwh + night_kwh
-
-            if total_kwh == 0:
+            if kwh == 0:
                 return 0.0
 
-            # Energy charges
-            energy_cost = total_kwh * INDUSTRIAL_LEU_TARIFF["energy_rate"]
+            # Determine if day or night
+            is_day = hour in INDUSTRIAL_LEU_TARIFF["day_hours"]
 
-            # DUoS charges (prorated daily from monthly)
-            duos_standing = INDUSTRIAL_LEU_TARIFF["duos_standing_charge_monthly"] / 30
-            duos_capacity = (INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"] *
-                           INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]) / 30
-            duos_energy = (day_kwh * INDUSTRIAL_LEU_TARIFF["duos_day_rate"] +
-                          night_kwh * INDUSTRIAL_LEU_TARIFF["duos_night_rate"])
+            # Energy charges
+            energy_cost = kwh * INDUSTRIAL_LEU_TARIFF["energy_rate"]
+
+            # DUoS charges (prorated hourly from monthly)
+            duos_standing = INDUSTRIAL_LEU_TARIFF["duos_standing_charge_monthly"] / 30 / 24
+            duos_capacity = (
+                INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"] * INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]
+            ) / 30 / 24
+
+            # DUoS energy charges based on time of day
+            if is_day:
+                duos_energy = kwh * INDUSTRIAL_LEU_TARIFF["duos_day_rate"]
+            else:
+                duos_energy = kwh * INDUSTRIAL_LEU_TARIFF["duos_night_rate"]
 
             # TUoS charges (convert kWh to MWh)
-            day_mwh = day_kwh / 1000
-            night_mwh = night_kwh / 1000
-            total_mwh = total_kwh / 1000
+            mwh = kwh / 1000
+            demand_network = mwh * INDUSTRIAL_LEU_TARIFF["demand_network_capacity_per_mwh"]
 
-            demand_network = total_mwh * INDUSTRIAL_LEU_TARIFF["demand_network_capacity_per_mwh"]
-            tuos_day = day_mwh * INDUSTRIAL_LEU_TARIFF["tuos_day_rate_per_mwh"]
-            tuos_night = night_mwh * INDUSTRIAL_LEU_TARIFF["tuos_night_rate_per_mwh"]
+            if is_day:
+                tuos_energy = mwh * INDUSTRIAL_LEU_TARIFF["tuos_day_rate_per_mwh"]
+            else:
+                tuos_energy = mwh * INDUSTRIAL_LEU_TARIFF["tuos_night_rate_per_mwh"]
 
-            # Supplier capacity charge (prorated daily)
-            supplier_capacity = INDUSTRIAL_LEU_TARIFF["supplier_capacity_charge_monthly"] / 30
+            # Supplier capacity charge (prorated hourly)
+            supplier_capacity = INDUSTRIAL_LEU_TARIFF["supplier_capacity_charge_monthly"] / 30 / 24
 
             # Market charges
-            capacity_social = total_kwh * INDUSTRIAL_LEU_TARIFF["capacity_socialisation_charge"]
-            imperfections = total_kwh * INDUSTRIAL_LEU_TARIFF["imperfections_charge"]
-            market_op = total_kwh * INDUSTRIAL_LEU_TARIFF["market_operator_charge"]
-            currency_adj = total_kwh * INDUSTRIAL_LEU_TARIFF["currency_adjustment_charge"]
+            capacity_social = kwh * INDUSTRIAL_LEU_TARIFF["capacity_socialisation_charge"]
+            imperfections = kwh * INDUSTRIAL_LEU_TARIFF["imperfections_charge"]
+            market_op = kwh * INDUSTRIAL_LEU_TARIFF["market_operator_charge"]
+            currency_adj = kwh * INDUSTRIAL_LEU_TARIFF["currency_adjustment_charge"]
 
-            # Levies (prorated daily)
-            pso_levy = INDUSTRIAL_LEU_TARIFF["pso_levy_monthly"] / 30
-            eeos = total_kwh * (INDUSTRIAL_LEU_TARIFF["eeos_charge"] + INDUSTRIAL_LEU_TARIFF["eeos_credit"])
+            # Levies (prorated hourly)
+            pso_levy = INDUSTRIAL_LEU_TARIFF["pso_levy_monthly"] / 30 / 24
+            eeos = kwh * (INDUSTRIAL_LEU_TARIFF["eeos_charge"] + INDUSTRIAL_LEU_TARIFF["eeos_credit"])
 
             # Electricity tax
-            elec_tax = total_kwh * INDUSTRIAL_LEU_TARIFF["electricity_tax"]
+            elec_tax = kwh * INDUSTRIAL_LEU_TARIFF["electricity_tax"]
 
             # Subtotal before VAT
-            subtotal = (energy_cost + duos_standing + duos_capacity + duos_energy +
-                       demand_network + tuos_day + tuos_night + supplier_capacity +
-                       capacity_social + imperfections + market_op + currency_adj +
-                       pso_levy + eeos + elec_tax)
+            subtotal = (
+                energy_cost
+                + duos_standing
+                + duos_capacity
+                + duos_energy
+                + demand_network
+                + tuos_energy
+                + supplier_capacity
+                + capacity_social
+                + imperfections
+                + market_op
+                + currency_adj
+                + pso_levy
+                + eeos
+                + elec_tax
+            )
 
             # VAT
             vat = subtotal * INDUSTRIAL_LEU_TARIFF["vat_rate"]
@@ -597,25 +727,30 @@ with tab1:
 
             return round(total, 2)
 
-        daily_stats["Est Cost (€)"] = daily_stats.apply(calculate_daily_cost, axis=1)
+        hourly_stats["Est Cost (€)"] = hourly_stats.apply(calculate_hourly_cost, axis=1)
 
-        # Display summary metrics
+        # Add explanation of aggregations
+        st.info(
+            "ℹ️ **Hourly values:** Total Energy (sum), Peak Demand (max), Avg Power Factor (mean), Peak Apparent (max)"
+        )
+
+        # Display summary metrics for selected day
         col1, col2, col3, col4 = st.columns(4)
-        total_energy = daily_stats["Cumulative Energy (kWh)"].sum()
-        avg_daily_energy = daily_stats["Cumulative Energy (kWh)"].mean()
-        max_peak = daily_stats["Peak Demand (kW)"].max()
-        avg_pf = daily_stats["Avg Power Factor"].mean()
-        total_cost = daily_stats["Est Cost (€)"].sum()
+        total_energy = hourly_stats["Total Energy (kWh)"].sum()
+        max_peak = hourly_stats["Peak Demand (kW)"].max()
+        avg_pf = hourly_stats["Avg Power Factor"].mean()
+        total_cost = hourly_stats["Est Cost (€)"].sum()
 
-        col1.metric("Total Energy (Period)", f"{total_energy:.1f} kWh")
-        col2.metric("Estimated Total Cost", f"€{total_cost:,.2f}")
+        col1.metric("Total Energy (Day)", f"{total_energy:.1f} kWh")
+        col2.metric("Estimated Day Cost", f"€{total_cost:,.2f}")
         col3.metric("Highest Peak", f"{max_peak:.1f} kW", delta=f"{(max_peak/MIC)*100:.1f}% of MIC")
         col4.metric("Avg Power Factor", f"{avg_pf:.3f}")
 
-        # Display the table with styling (excluding Day/Night kWh breakdown columns)
+        # Display the table with styling
         display_cols = [
-            "Date",
-            "Cumulative Energy (kWh)",
+            "Hour",
+            "Period",
+            "Total Energy (kWh)",
             "Peak Demand (kW)",
             "Avg Power Factor",
             "Peak Apparent (kVA)",
@@ -624,12 +759,13 @@ with tab1:
         ]
 
         st.dataframe(
-            daily_stats[display_cols]
+            hourly_stats[display_cols]
             .style.background_gradient(subset=["Peak % of MIC"], cmap="RdYlGn_r", vmin=50, vmax=100)
             .background_gradient(subset=["Avg Power Factor"], cmap="RdYlGn", vmin=0.85, vmax=1.0)
             .format(
                 {
-                    "Cumulative Energy (kWh)": "{:.1f}",
+                    "Hour": "{:02d}:00",
+                    "Total Energy (kWh)": "{:.2f}",
                     "Peak Demand (kW)": "{:.1f}",
                     "Avg Power Factor": "{:.3f}",
                     "Peak Apparent (kVA)": "{:.1f}",
@@ -642,11 +778,11 @@ with tab1:
         )
 
         # Download button for the summary
-        csv = daily_stats.to_csv(index=False).encode("utf-8")
+        csv = hourly_stats.to_csv(index=False).encode("utf-8")
         st.download_button(
-            "📥 Download Daily Summary CSV",
+            "📥 Download Hourly Summary CSV",
             data=csv,
-            file_name=f"daily_energy_summary_{datetime.now(UTC).strftime('%Y%m%d')}.csv",
+            file_name=f"hourly_energy_summary_{selected_date.strftime('%Y%m%d')}.csv",
             mime="text/csv",
         )
 
@@ -658,24 +794,26 @@ with tab1:
             Costs include all actual charges from your energy bill:
             - **Energy Charges**: €{INDUSTRIAL_LEU_TARIFF['energy_rate']}/kWh base rate
             - **Network Charges (DUoS)**:
-              - Standing charge: €{INDUSTRIAL_LEU_TARIFF['duos_standing_charge_monthly']:.2f}/month (prorated daily)
+              - Standing charge: €{INDUSTRIAL_LEU_TARIFF['duos_standing_charge_monthly']:.2f}/month (prorated hourly)
               - Capacity charge: €{INDUSTRIAL_LEU_TARIFF['duos_capacity_charge_per_kva']}/kVA × {INDUSTRIAL_LEU_TARIFF['max_import_capacity_kva']} kVA
               - Day rate: €{INDUSTRIAL_LEU_TARIFF['duos_day_rate']}/kWh (08:00-23:00)
               - Night rate: €{INDUSTRIAL_LEU_TARIFF['duos_night_rate']}/kWh (23:00-08:00)
             - **Transmission Charges (TUoS)**: €{INDUSTRIAL_LEU_TARIFF['tuos_day_rate_per_mwh']}/MWh
-            - **Supplier Capacity**: €{INDUSTRIAL_LEU_TARIFF['supplier_capacity_charge_monthly']:.2f}/month (prorated daily)
+            - **Supplier Capacity**: €{INDUSTRIAL_LEU_TARIFF['supplier_capacity_charge_monthly']:.2f}/month (prorated hourly)
             - **Market Charges**: Imperfections, Market Operator, Currency Adjustment
             - **Levies**: PSO Levy (€{INDUSTRIAL_LEU_TARIFF['pso_levy_monthly']:.2f}/month), EEOS
             - **Electricity Tax**: €{INDUSTRIAL_LEU_TARIFF['electricity_tax']}/kWh
             - **VAT**: {INDUSTRIAL_LEU_TARIFF['vat_rate']*100:.0f}%
 
-            **Total estimated cost**: €{total_cost:,.2f} for {len(daily_stats)} days
+            **Total estimated cost for {selected_date.strftime('%Y-%m-%d')}**: €{total_cost:,.2f}
             **Average cost per kWh**: €{(total_cost/total_energy) if total_energy > 0 else 0:.4f}/kWh (all-in rate)
             """)
 
-            # Show day/night breakdown
-            total_day_kwh = daily_stats["Day kWh"].sum()
-            total_night_kwh = daily_stats["Night kWh"].sum()
+            # Show day/night breakdown for selected day
+            day_hours = hourly_stats[hourly_stats["Period"] == "Day"]
+            night_hours = hourly_stats[hourly_stats["Period"] == "Night"]
+            total_day_kwh = day_hours["Total Energy (kWh)"].sum()
+            total_night_kwh = night_hours["Total Energy (kWh)"].sum()
             day_pct = (total_day_kwh / total_energy * 100) if total_energy > 0 else 0
             night_pct = (total_night_kwh / total_energy * 100) if total_energy > 0 else 0
 
@@ -683,20 +821,20 @@ with tab1:
             col1.metric("Day Usage (08:00-23:00)", f"{total_day_kwh:,.1f} kWh", delta=f"{day_pct:.1f}%")
             col2.metric("Night Usage (23:00-08:00)", f"{total_night_kwh:,.1f} kWh", delta=f"{night_pct:.1f}%")
 
-        # Highlight any days exceeding threshold
-        risk_days = daily_stats[daily_stats["Peak % of MIC"] >= demand_warning_pct]
-        if len(risk_days) > 0:
+        # Highlight any hours exceeding threshold for selected day
+        risk_hours = hourly_stats[hourly_stats["Peak % of MIC"] >= demand_warning_pct]
+        if len(risk_hours) > 0:
             st.warning(
-                f"⚠️ **{len(risk_days)} day(s)** exceeded {demand_warning_pct}% demand threshold:\n"
+                f"⚠️ **{len(risk_hours)} hour(s)** on {selected_date.strftime('%Y-%m-%d')} exceeded {demand_warning_pct}% demand threshold:\n"
                 + "\n".join(
                     [
-                        f"- {row['Date']}: Peak {row['Peak Demand (kW)']:.1f} kW ({row['Peak % of MIC']:.1f}% of MIC)"
-                        for _, row in risk_days.iterrows()
+                        f"- {row['Hour']:02d}:00: Peak {row['Peak Demand (kW)']:.1f} kW ({row['Peak % of MIC']:.1f}% of MIC)"
+                        for _, row in risk_hours.iterrows()
                     ]
                 )
             )
     else:
-        st.info("No power data available for daily summary")
+        st.info("No power data available for hourly summary")
 
     # Week-over-Week Comparison
     st.markdown("---")
@@ -1021,7 +1159,8 @@ with tab3:
         # Add peak/off-peak background shading
         # Day hours: 8-23, Night hours: 23-8
         fig_hourly.add_vrect(
-            x0=8, x1=23,
+            x0=8,
+            x1=23,
             fillcolor="rgba(255, 200, 0, 0.1)",
             layer="below",
             line_width=0,
@@ -1030,14 +1169,16 @@ with tab3:
         )
 
         fig_hourly.add_vrect(
-            x0=23, x1=24,
+            x0=23,
+            x1=24,
             fillcolor="rgba(59, 130, 246, 0.1)",
             layer="below",
             line_width=0,
         )
 
         fig_hourly.add_vrect(
-            x0=0, x1=8,
+            x0=0,
+            x1=8,
             fillcolor="rgba(59, 130, 246, 0.1)",
             layer="below",
             line_width=0,
@@ -1129,12 +1270,7 @@ with tab3:
         st.markdown("### 📅 Load by Day of Week")
 
         day_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        daily_avg = (
-            df_profile.groupby("day_name")["Total kW"]
-            .agg(["mean", "max"])
-            .reindex(day_order)
-            .reset_index()
-        )
+        daily_avg = df_profile.groupby("day_name")["Total kW"].agg(["mean", "max"]).reindex(day_order).reset_index()
 
         fig_daily = go.Figure()
 
@@ -1143,8 +1279,9 @@ with tab3:
                 x=daily_avg["day_name"],
                 y=daily_avg["mean"],
                 name="Average Load",
-                marker_color=["#3B82F6" if day not in ["Saturday", "Sunday"] else "#10B981"
-                              for day in daily_avg["day_name"]],
+                marker_color=[
+                    "#3B82F6" if day not in ["Saturday", "Sunday"] else "#10B981" for day in daily_avg["day_name"]
+                ],
                 text=daily_avg["mean"].round(1),
                 textposition="outside",
             )
@@ -1192,10 +1329,7 @@ with tab3:
         ]
 
         period_stats = (
-            df_profile.groupby("time_period")["Total kW"]
-            .agg(["mean", "max"])
-            .reindex(period_order)
-            .reset_index()
+            df_profile.groupby("time_period")["Total kW"].agg(["mean", "max"]).reindex(period_order).reset_index()
         )
 
         fig_periods = go.Figure()
@@ -1245,9 +1379,7 @@ with tab3:
         # Check for consistent load
         load_variability = hourly_avg["mean"].std()
         if load_variability < overall_avg * 0.2:
-            insights.append(
-                "✅ Your load is relatively consistent throughout the day, indicating steady operations."
-            )
+            insights.append("✅ Your load is relatively consistent throughout the day, indicating steady operations.")
         else:
             insights.append(
                 f"📊 Your load varies significantly throughout the day (std dev: {load_variability:.1f} kW). "
@@ -1319,9 +1451,9 @@ with tab4:
         # Calculate efficiency score (0-100)
         # Based on: Power Factor (60%), kW/kVA ratio (40%)
         daily_stats["kW_kVA_ratio"] = daily_stats["Total kW"] / daily_stats["Total kVA"].replace(0, 1)
-        daily_stats["efficiency_score"] = (
-            (daily_stats["Average PF"] * 60) + (daily_stats["kW_kVA_ratio"] * 40)
-        ).clip(0, 100)
+        daily_stats["efficiency_score"] = ((daily_stats["Average PF"] * 60) + (daily_stats["kW_kVA_ratio"] * 40)).clip(
+            0, 100
+        )
 
         # Round kWh for display
         daily_stats["kWh_display"] = daily_stats["kWh_interval"].round(1)
@@ -1352,7 +1484,7 @@ with tab4:
                         texttemplate="Day %{x}<br>%{z:.0f}%",
                         textfont={"size": 9, "color": "black"},
                         colorscale=[
-                            [0.0, "rgb(178, 34, 34)"],    # Dark red (low/bad)
+                            [0.0, "rgb(178, 34, 34)"],  # Dark red (low/bad)
                             [0.5, "rgb(255, 160, 122)"],  # Light red (medium)
                             [1.0, "rgb(255, 255, 255)"],  # White (high/good)
                         ],
@@ -1500,7 +1632,8 @@ with tab4:
                 ratio = sample_day["kW_kVA_ratio"]
                 score = sample_day["efficiency_score"]
 
-                st.code(f"""
+                st.code(
+                    f"""
 Day {int(sample_day['day_of_month'])} ({sample_day['date']}):
   • Average Power Factor = {pf:.4f}
   • Average kW = {kw:.2f}
@@ -1510,7 +1643,9 @@ Day {int(sample_day['day_of_month'])} ({sample_day['date']}):
 Efficiency Score = ({pf:.4f} × 60) + ({ratio:.4f} × 40)
                 = {pf*60:.2f} + {ratio*40:.2f}
                 = {score:.2f}%
-                """, language="text")
+                """,
+                    language="text",
+                )
     else:
         st.info("Power Factor or kW/kVA data not available for efficiency calculation")
 
@@ -1971,16 +2106,12 @@ with tab7:
         # Previous week (7 days before the last 7 days)
         prev_week_end = last_7_days_start - timedelta(days=1)
         prev_week_start = prev_week_end - timedelta(days=6)
-        prev_week_data = df_periods[
-            (df_periods["date"] >= prev_week_start) & (df_periods["date"] <= prev_week_end)
-        ]
+        prev_week_data = df_periods[(df_periods["date"] >= prev_week_start) & (df_periods["date"] <= prev_week_end)]
 
         # Previous month (30 days before today)
         prev_month_start = today - timedelta(days=36)  # 30 days + 7 days
         prev_month_end = today - timedelta(days=7)
-        prev_month_data = df_periods[
-            (df_periods["date"] >= prev_month_start) & (df_periods["date"] <= prev_month_end)
-        ]
+        prev_month_data = df_periods[(df_periods["date"] >= prev_month_start) & (df_periods["date"] <= prev_month_end)]
 
         def calculate_period_metrics(period_data, period_name, period_days):
             """Calculate comprehensive metrics for a time period."""
@@ -2041,9 +2172,7 @@ with tab7:
 
                 # Levies (prorated)
                 pso_levy = INDUSTRIAL_LEU_TARIFF["pso_levy_monthly"] / 30 * period_days
-                eeos = total_kwh * (
-                    INDUSTRIAL_LEU_TARIFF["eeos_charge"] + INDUSTRIAL_LEU_TARIFF["eeos_credit"]
-                )
+                eeos = total_kwh * (INDUSTRIAL_LEU_TARIFF["eeos_charge"] + INDUSTRIAL_LEU_TARIFF["eeos_credit"])
 
                 # Electricity tax
                 elec_tax = total_kwh * INDUSTRIAL_LEU_TARIFF["electricity_tax"]
@@ -2122,10 +2251,7 @@ with tab7:
                         else 0
                     )
                     cost_change = (
-                        (
-                            last_7_metrics["Estimated Cost (€)"]
-                            - prev_week_metrics["Estimated Cost (€)"]
-                        )
+                        (last_7_metrics["Estimated Cost (€)"] - prev_week_metrics["Estimated Cost (€)"])
                         / prev_week_metrics["Estimated Cost (€)"]
                         * 100
                         if prev_week_metrics["Estimated Cost (€)"] > 0
@@ -2154,9 +2280,7 @@ with tab7:
                     prev_month_daily = prev_month_metrics["Avg Daily kWh"]
 
                     daily_kwh_change = (
-                        (last_7_daily - prev_month_daily) / prev_month_daily * 100
-                        if prev_month_daily > 0
-                        else 0
+                        (last_7_daily - prev_month_daily) / prev_month_daily * 100 if prev_month_daily > 0 else 0
                     )
 
                     st.metric(
@@ -2218,13 +2342,9 @@ with tab7:
             day_kwh = [m["Day kWh"] for m in comparison_data]
             night_kwh = [m["Night kWh"] for m in comparison_data]
 
-            fig_comparison.add_trace(
-                go.Bar(name="Day (08:00-23:00)", x=periods, y=day_kwh, marker_color="#3B82F6")
-            )
+            fig_comparison.add_trace(go.Bar(name="Day (08:00-23:00)", x=periods, y=day_kwh, marker_color="#3B82F6"))
 
-            fig_comparison.add_trace(
-                go.Bar(name="Night (23:00-08:00)", x=periods, y=night_kwh, marker_color="#1E40AF")
-            )
+            fig_comparison.add_trace(go.Bar(name="Night (23:00-08:00)", x=periods, y=night_kwh, marker_color="#1E40AF"))
 
             fig_comparison.update_layout(
                 barmode="stack",
@@ -2293,9 +2413,7 @@ with tab7:
                 )
 
                 if abs(peak_change) > 5:
-                    insights.append(
-                        f"Peak demand changed by **{peak_change:+.1f}%** week-over-week"
-                    )
+                    insights.append(f"Peak demand changed by **{peak_change:+.1f}%** week-over-week")
 
             # Day vs Night usage pattern
             if last_7_metrics:
@@ -2316,9 +2434,7 @@ with tab7:
 
                 # Cost efficiency
                 cost_per_kwh = last_7_metrics["Cost per kWh (€)"]
-                insights.append(
-                    f"💰 All-in cost per kWh (last 7 days): **€{cost_per_kwh:.4f}**"
-                )
+                insights.append(f"💰 All-in cost per kWh (last 7 days): **€{cost_per_kwh:.4f}**")
 
             if insights:
                 for insight in insights:

@@ -2,6 +2,8 @@
 Analysis and calculation functions for temperature data.
 """
 
+import math
+
 import pandas as pd
 
 
@@ -298,7 +300,5 @@ def calculate_kva_from_kw_kvar(kw: float, kvar: float) -> float | None:
         return None
 
     # Calculate using Pythagorean theorem
-    import math
-
     kva = math.sqrt(kw**2 + kvar**2)
     return kva
