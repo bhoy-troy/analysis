@@ -213,7 +213,7 @@ with st.sidebar:
     st.markdown("---")
 
     # Load Data Button
-    if st.button("🔄 Load Data", type="primary", use_container_width=True):
+    if st.button("🔄 Load Data", type="primary", width='stretch'):
         logger.info(
             f"User clicked 'Load Data' for premises {selected_premises.get('id')} ({selected_premises.get('name')})"
         )

@@ -3,15 +3,18 @@ Supermarket Cabinet Temperature Analysis System
 Multi-Page Streamlit Application - Main Entry Point
 """
 
-import streamlit as st
 import pandas as pd
+import streamlit as st
+import dotenv
+dotenv.Optional()
 
 st.set_page_config(
     page_title="Supermarket Cabinet Temperature Analysis",
     page_icon="🏪",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
+
 
 @st.cache_data
 def load_data():
@@ -25,11 +28,12 @@ def load_data():
     df["year"] = df["timestamp"].dt.year
     return df
 
+
 # Load data
 df = load_data()
 
 # Store in session state for access across pages
-if 'df' not in st.session_state:
+if "df" not in st.session_state:
     st.session_state.df = df
 
 # Main page content
@@ -46,51 +50,43 @@ st.subheader("📊 Select Cabinet for Analysis")
 col1, col2 = st.columns([2, 1])
 
 with col1:
-    cabinet_type = st.radio(
-        "Filter by Cabinet Type",
-        ["All", "Freezers", "Chillers", "M&P", "Other"],
-        horizontal=True
-    )
+    cabinet_type = st.radio("Filter by Cabinet Type", ["All", "Freezers", "Chillers", "M&P", "Other"], horizontal=True)
 
 if cabinet_type == "Freezers":
-    available_cabinets = df[df['cabinet'].str.contains('Freezer', case=False)]['cabinet'].unique()
+    available_cabinets = df[df["cabinet"].str.contains("Freezer", case=False)]["cabinet"].unique()
 elif cabinet_type == "Chillers":
-    available_cabinets = df[df['cabinet'].str.contains('Chiller', case=False)]['cabinet'].unique()
+    available_cabinets = df[df["cabinet"].str.contains("Chiller", case=False)]["cabinet"].unique()
 elif cabinet_type == "M&P":
-    available_cabinets = df[df['cabinet'].str.contains('M&P', case=False)]['cabinet'].unique()
+    available_cabinets = df[df["cabinet"].str.contains("M&P", case=False)]["cabinet"].unique()
 elif cabinet_type == "Other":
-    available_cabinets = df[~df['cabinet'].str.contains('Freezer|Chiller|M&P', case=False)]['cabinet'].unique()
+    available_cabinets = df[~df["cabinet"].str.contains("Freezer|Chiller|M&P", case=False)]["cabinet"].unique()
 else:
-    available_cabinets = df['cabinet'].unique()
+    available_cabinets = df["cabinet"].unique()
 
-selected_cabinet = st.selectbox(
-    "Choose a cabinet",
-    sorted(available_cabinets),
-    index=0
-)
+selected_cabinet = st.selectbox("Choose a cabinet", sorted(available_cabinets), index=0)
 
 # Store selected cabinet in session state
 st.session_state.selected_cabinet = selected_cabinet
-st.session_state.is_freezer = 'freezer' in selected_cabinet.lower()
+st.session_state.is_freezer = "freezer" in selected_cabinet.lower()
 
 # Quick stats for selected cabinet
 st.markdown("---")
 st.subheader(f"Quick Stats: {selected_cabinet}")
 
-cabinet_df = df[df['cabinet'] == selected_cabinet]
+cabinet_df = df[df["cabinet"] == selected_cabinet]
 
 col1, col2, col3, col4 = st.columns(4)
 
 with col1:
     st.metric("Total Readings", f"{len(cabinet_df):,}")
 with col2:
-    avg_temp = cabinet_df['temperature_celsius'].mean()
+    avg_temp = cabinet_df["temperature_celsius"].mean()
     st.metric("Average Temperature", f"{avg_temp:.2f}°C")
 with col3:
-    min_temp = cabinet_df['temperature_celsius'].min()
+    min_temp = cabinet_df["temperature_celsius"].min()
     st.metric("Min Temperature", f"{min_temp:.2f}°C")
 with col4:
-    max_temp = cabinet_df['temperature_celsius'].max()
+    max_temp = cabinet_df["temperature_celsius"].max()
     st.metric("Max Temperature", f"{max_temp:.2f}°C")
 
 # Navigation guide

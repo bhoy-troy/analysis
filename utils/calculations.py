@@ -302,3 +302,312 @@ def calculate_kva_from_kw_kvar(kw: float, kvar: float) -> float | None:
     # Calculate using Pythagorean theorem
     kva = math.sqrt(kw**2 + kvar**2)
     return kva
+
+
+def calculate_pf_from_kw_kva(kw: float, kva: float) -> float | None:
+    """
+    Calculate power factor from real and apparent power.
+
+    Formula: PF = kW / kVA
+
+    Args:
+        kw: Real power in kilowatts
+        kva: Apparent power in kilovolt-amperes
+
+    Returns:
+        Power factor (0 to 1.0), or None if kVA is zero or inputs invalid
+
+    Example:
+        >>> calculate_pf_from_kw_kva(300, 500)
+        0.6
+    """
+    # Validate inputs
+    if kw < 0 or kva < 0:
+        return None
+
+    # Check for division by zero
+    if kva == 0:
+        return None
+
+    # kW cannot exceed kVA (PF must be <= 1.0)
+    if kw > kva:
+        return None
+
+    pf = kw / kva
+    return pf
+
+
+def calculate_kvar_from_kw_kva(kw: float, kva: float) -> float | None:
+    """
+    Calculate reactive power from real and apparent power.
+
+    Formula: kVAr = √(kVA² - kW²)
+
+    Args:
+        kw: Real power in kilowatts
+        kva: Apparent power in kilovolt-amperes
+
+    Returns:
+        Reactive power in kVAr, or None if inputs invalid or kW > kVA
+
+    Example:
+        >>> calculate_kvar_from_kw_kva(300, 500)
+        400.0
+    """
+    # Validate inputs
+    if kw < 0 or kva < 0:
+        return None
+
+    # kW cannot exceed kVA (would result in negative kVAr²)
+    if kw > kva:
+        return None
+
+    kvar_squared = kva**2 - kw**2
+
+    # Handle floating point precision issues
+    if kvar_squared < 0:
+        if kvar_squared > -1e-9:  # Very small negative due to rounding
+            kvar_squared = 0
+        else:
+            return None
+
+    kvar = math.sqrt(kvar_squared)
+    return kvar
+
+
+def calculate_kw_from_kva_pf(kva: float, pf: float) -> float | None:
+    """
+    Calculate real power from apparent power and power factor.
+
+    Formula: kW = kVA × PF
+
+    Args:
+        kva: Apparent power in kilovolt-amperes
+        pf: Power factor (0 to 1.0)
+
+    Returns:
+        Real power in kW, or None if inputs invalid
+
+    Example:
+        >>> calculate_kw_from_kva_pf(500, 0.9)
+        450.0
+    """
+    # Validate inputs
+    if kva < 0:
+        return None
+
+    # Power factor must be between 0 and 1.0
+    if pf < 0 or pf > 1.0:
+        return None
+
+    kw = kva * pf
+    return kw
+
+
+def calculate_kvar_from_kw_pf(kw: float, pf: float) -> float | None:
+    """
+    Calculate reactive power from real power and power factor.
+
+    Formula: kVAr = kW × tan(arccos(PF))
+
+    Args:
+        kw: Real power in kilowatts
+        pf: Power factor (0 to 1.0)
+
+    Returns:
+        Reactive power in kVAr, or None if inputs invalid
+
+    Example:
+        >>> calculate_kvar_from_kw_pf(300, 0.6)
+        400.0
+    """
+    # Validate inputs
+    if kw < 0:
+        return None
+
+    # Power factor must be between 0 and 1.0
+    if pf < 0 or pf > 1.0:
+        return None
+
+    # Special case: PF = 1.0 means zero reactive power
+    if pf == 1.0:
+        return 0.0
+
+    # Calculate power angle (θ) in radians
+    theta = math.acos(pf)
+
+    # Calculate kVAr using tan(θ)
+    kvar = kw * math.tan(theta)
+
+    return kvar
+
+
+def calculate_power_angle(pf: float) -> float | None:
+    """
+    Calculate power angle (θ) from power factor.
+
+    Formula: θ = arccos(PF) converted to degrees
+
+    Args:
+        pf: Power factor (0 to 1.0)
+
+    Returns:
+        Power angle in degrees (0 to 90), or None if PF invalid
+
+    Example:
+        >>> calculate_power_angle(0.9)
+        25.84
+    """
+    # Power factor must be between 0 and 1.0
+    if pf < 0 or pf > 1.0:
+        return None
+
+    # Calculate angle in radians
+    theta_radians = math.acos(pf)
+
+    # Convert to degrees
+    theta_degrees = math.degrees(theta_radians)
+
+    return theta_degrees
+
+
+def is_power_triangle_valid(kw: float, kvar: float, kva: float, tolerance: float = 0.02) -> tuple[bool, dict]:
+    """
+    Verify if kW, kVAr, kVA satisfy power triangle relationship.
+
+    Checks: kVA² ≈ kW² + kVAr² (within tolerance)
+
+    Args:
+        kw: Real power
+        kvar: Reactive power
+        kva: Apparent power (from meter)
+        tolerance: Acceptable deviation as decimal (default 0.02 = 2%)
+
+    Returns:
+        Tuple of (is_valid, details_dict)
+
+        details_dict contains:
+        - calculated_kva: kVA calculated from kW and kVAr
+        - meter_kva: kVA from meter
+        - deviation_pct: Percentage difference
+        - within_tolerance: Boolean
+        - formula_used: String description
+
+    Example:
+        >>> is_power_triangle_valid(300, 400, 500, tolerance=0.02)
+        (True, {...})
+    """
+    # Calculate expected kVA from kW and kVAr
+    calculated_kva = calculate_kva_from_kw_kvar(kw, kvar)
+
+    if calculated_kva is None:
+        return False, {
+            "calculated_kva": None,
+            "meter_kva": kva,
+            "deviation_pct": None,
+            "within_tolerance": False,
+            "formula_used": "√(kW² + kVAr²)",
+        }
+
+    # Calculate deviation percentage
+    if kva == 0:
+        deviation_pct = 100.0 if calculated_kva > 0 else 0.0
+    else:
+        deviation_pct = abs(calculated_kva - kva) / kva * 100
+
+    # Check if within tolerance
+    within_tolerance = deviation_pct <= (tolerance * 100)
+
+    details = {
+        "calculated_kva": calculated_kva,
+        "meter_kva": kva,
+        "deviation_pct": deviation_pct,
+        "within_tolerance": within_tolerance,
+        "formula_used": f"√({kw}² + {kvar}²) = {calculated_kva:.2f}",
+    }
+
+    return within_tolerance, details
+
+
+def verify_power_readings_df(
+    df: pd.DataFrame,
+    kw_col: str = "Total kW",
+    kvar_col: str = "Total kVAr",
+    kva_col: str = "Total kVA",
+    pf_col: str = "Average PF",
+    tolerance: float = 0.02,
+) -> pd.DataFrame:
+    """
+    Verify power readings in DataFrame and flag inconsistencies.
+
+    Performs two validations per row:
+    1. Power triangle: kVA² = kW² + kVAr²
+    2. Power factor: PF = kW / kVA
+
+    Args:
+        df: DataFrame with power readings
+        kw_col: Column name for real power
+        kvar_col: Column name for reactive power
+        kva_col: Column name for apparent power
+        pf_col: Column name for power factor
+        tolerance: Acceptable deviation (default 0.02 = 2%)
+
+    Returns:
+        DataFrame with original data plus verification columns:
+        - calculated_kva: kVA from √(kW² + kVAr²)
+        - calculated_pf: PF from kW / kVA
+        - kva_deviation_pct: % difference (meter vs calculated kVA)
+        - pf_deviation_pct: % difference (meter vs calculated PF)
+        - kva_valid: Boolean (kVA within tolerance)
+        - pf_valid: Boolean (PF within tolerance)
+        - is_valid: Boolean (both kVA and PF valid)
+
+    Raises:
+        ValueError: If required columns are missing from DataFrame
+    """
+    # Check for required columns
+    required_cols = [kw_col, kvar_col, kva_col, pf_col]
+    missing_cols = [col for col in required_cols if col not in df.columns]
+
+    if missing_cols:
+        raise ValueError(f"Missing required columns: {', '.join(missing_cols)}")
+
+    # Create a copy to avoid modifying original
+    result = df.copy()
+
+    # Calculate expected values
+    result["calculated_kva"] = result.apply(lambda row: calculate_kva_from_kw_kvar(row[kw_col], row[kvar_col]), axis=1)
+
+    result["calculated_pf"] = result.apply(lambda row: calculate_pf_from_kw_kva(row[kw_col], row[kva_col]), axis=1)
+
+    # Calculate deviations
+    result["kva_deviation_pct"] = result.apply(
+        lambda row: (
+            abs(row["calculated_kva"] - row[kva_col]) / row[kva_col] * 100
+            if row["calculated_kva"] is not None and row[kva_col] != 0
+            else None
+        ),
+        axis=1,
+    )
+
+    result["pf_deviation_pct"] = result.apply(
+        lambda row: (
+            abs(row["calculated_pf"] - row[pf_col]) / row[pf_col] * 100
+            if row["calculated_pf"] is not None and row[pf_col] != 0
+            else None
+        ),
+        axis=1,
+    )
+
+    # Determine validity
+    tolerance_pct = tolerance * 100
+
+    result["kva_valid"] = result["kva_deviation_pct"].apply(
+        lambda x: x <= tolerance_pct if x is not None else False
+    )
+
+    result["pf_valid"] = result["pf_deviation_pct"].apply(lambda x: x <= tolerance_pct if x is not None else False)
+
+    result["is_valid"] = result["kva_valid"] & result["pf_valid"]
+
+    return result

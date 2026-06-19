@@ -1,3 +1,4 @@
+import logging
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +11,17 @@ import streamlit as st
 
 # Add parent directory to path to import utils
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[
+        logging.FileHandler("energy_dashboard.log"),
+        logging.StreamHandler(sys.stdout),
+    ],
+)
+logger = logging.getLogger(__name__)
 
 from utils.auth import KeycloakAuthenticator
 from utils.dynamodb import get_table, parse_data, query_by_gateway_and_timestamp
@@ -46,11 +58,14 @@ def check_authentication():
                 # Check if less than 60 minutes (3600 seconds) have passed
                 if (current_time - login_time) < 3600:
                     st.session_state.authenticated = True
+                    logger.info("User authenticated via cookie (session restored)")
                 else:
                     # Cookie expired, remove it
                     cookie_manager.delete("energy_auth")
-            except (ValueError, TypeError):
+                    logger.info("Authentication cookie expired and removed")
+            except (ValueError, TypeError) as e:
                 # Invalid cookie format, ignore
+                logger.warning(f"Invalid authentication cookie format: {e}")
                 pass
 
     return st.session_state.authenticated
@@ -95,18 +110,21 @@ def login_page():
     with st.form("login_form"):
         username = st.text_input("Username", key="login_username")
         password = st.text_input("Password", type="password", key="login_password")
-        submit = st.form_submit_button("Login", use_container_width=True)
+        submit = st.form_submit_button("Login", width='stretch')
 
         if submit:
             if not username or not password:
+                logger.warning("Login attempt with missing credentials")
                 st.error("❌ Please enter both username and password")
             else:
                 try:
+                    logger.info(f"Login attempt for user: {username}")
                     # Initialize Keycloak authenticator
                     auth = KeycloakAuthenticator()
 
                     # Authenticate with Keycloak
                     token_response = auth.authenticate_password(username, password)
+                    logger.info(f"Keycloak authentication successful for user: {username}")
 
                     # Set session state
                     st.session_state.authenticated = True
@@ -118,8 +136,10 @@ def login_page():
                     try:
                         user_info = auth.get_user_info()
                         st.session_state.user_email = user_info.get("email", username)
-                    except Exception:
+                        logger.info(f"Retrieved user info for: {st.session_state.user_email}")
+                    except Exception as e:
                         st.session_state.user_email = username
+                        logger.warning(f"Could not retrieve user info: {e}")
 
                     # Set cookie with current timestamp (expires in 60 minutes)
                     login_timestamp = str(datetime.now(UTC).timestamp())
@@ -128,25 +148,78 @@ def login_page():
                         login_timestamp,
                         expires_at=datetime.now(UTC) + timedelta(minutes=60),
                     )
+                    logger.info(f"Authentication cookie set for user: {username}")
 
                     st.success("✅ Login successful!")
                     st.rerun()
 
                 except ValueError as e:
+                    logger.error(f"Configuration error during login: {e}")
                     st.error(f"❌ Configuration error: {e}")
                     st.info("Please ensure Keycloak is properly configured in the .env file")
                 except Exception as e:
-                    st.error(f"❌ Authentication failed: {str(e)}")
-                    st.info("Please check your username and password")
+                    error_msg = str(e)
+                    logger.error(f"Authentication failed for user {username}: {error_msg}")
+                    st.error(f"❌ Authentication failed: {error_msg}")
+
+                    # Provide specific guidance based on error
+                    if "Account is not fully set up" in error_msg:
+                        st.warning("⚠️ **Your Keycloak account needs to be configured**")
+                        st.markdown("""
+                        **Required fixes in Keycloak Admin Console:**
+                        1. Set password as **permanent** (not temporary)
+                        2. Enable **Email Verified**
+                        3. Clear all **Required Actions**
+                        4. Ensure user is **Enabled**
+
+                        **Don't have admin access?** Contact your Keycloak administrator to:
+                        - Reset your password as permanent
+                        - Mark your email as verified
+                        - Remove any pending required actions
+                        """)
+                        with st.expander("📖 Detailed Instructions"):
+                            st.markdown("""
+                            ### Access Keycloak Admin Console:
+                            - URL: https://lemur-10.cloud-iam.com/auth/admin
+                            - Realm: **creim**
+
+                            ### Fix User Account:
+                            1. Navigate to: Users → [Your Username]
+                            2. **Credentials Tab:**
+                               - Click "Reset Password"
+                               - Enter new password
+                               - Toggle "Temporary" to **OFF**
+                               - Save
+                            3. **Details Tab:**
+                               - Set "Email Verified" to **ON**
+                               - Ensure "Enabled" is **ON**
+                               - Save
+                            4. **Required User Actions:**
+                               - Remove all pending actions
+                               - Save
+
+                            See `fix_keycloak_user.md` for complete guide.
+                            """)
+                    elif "invalid_client" in error_msg:
+                        st.info("❌ Client credentials are incorrect. Check KEYCLOAK_CLIENT_ID and KEYCLOAK_CLIENT_SECRET in .env")
+                    elif "Unauthorized" in error_msg or "401" in error_msg:
+                        st.info("❌ Invalid username or password")
+                    else:
+                        st.info("Please check your username and password")
 
 
 def logout():
     """Logout user from Keycloak and clear authentication cookie."""
+    username = st.session_state.get("username", "unknown")
+    logger.info(f"Logout initiated for user: {username}")
+
     # Logout from Keycloak if auth object exists
     if "keycloak_auth" in st.session_state and st.session_state.keycloak_auth:
         try:
             st.session_state.keycloak_auth.logout()
-        except Exception:
+            logger.info(f"Keycloak tokens revoked for user: {username}")
+        except Exception as e:
+            logger.warning(f"Keycloak logout failed (ignoring): {e}")
             pass  # Ignore logout errors
 
     # Clear session state
@@ -162,6 +235,7 @@ def logout():
 
     # Clear the authentication cookie
     cookie_manager.delete("energy_auth")
+    logger.info(f"Session cleared and cookie deleted for user: {username}")
 
     st.rerun()
 
@@ -210,7 +284,7 @@ if days_back == days_in_prev_month and start_date == first_day_of_prev_month:
     st.sidebar.success(f"📅 Loading full month: {month_name}")
 
 # Add a load data button to force refresh
-load_data = st.sidebar.button("🔄 Refresh Data", use_container_width=True, type="primary")
+load_data = st.sidebar.button("🔄 Refresh Data", width='stretch', type="primary")
 
 st.sidebar.markdown("---")
 st.sidebar.header("Configuration")
@@ -262,7 +336,7 @@ with st.sidebar.expander("📋 View Tariff Rates"):
     }
 
     tariff_df = pd.DataFrame(tariff_data)
-    st.dataframe(tariff_df, use_container_width=True, hide_index=True)
+    st.dataframe(tariff_df, width='stretch', hide_index=True)
 
     st.markdown("**Time Periods:**")
     st.markdown("- **Day**: 08:00 - 23:00")
@@ -277,7 +351,7 @@ if "user_email" in st.session_state:
 elif "username" in st.session_state:
     st.sidebar.info(f"Logged in as: {st.session_state.username}")
 
-if st.sidebar.button("🚪 Logout", use_container_width=True):
+if st.sidebar.button("🚪 Logout", width='stretch'):
     logout()
 
 
@@ -285,26 +359,38 @@ if st.sidebar.button("🚪 Logout", use_container_width=True):
 @st.cache_data(ttl=3600)
 def load_energy_data(gateway_id: str, start_ts: int, end_ts: int):
     """Load and parse energy data from DynamoDB."""
+    logger.info(f"Loading energy data for gateway {gateway_id} from {start_ts} to {end_ts}")
     table = get_table("energy_dev")
 
     items = query_by_gateway_and_timestamp(table=table, gateway_id=gateway_id, start_ts=start_ts, end_ts=end_ts)
 
     if not items:
+        logger.warning(f"No items found in DynamoDB for gateway {gateway_id}")
         return pd.DataFrame()
+
+    logger.info(f"Retrieved {len(items)} items from DynamoDB")
 
     # Parse all items and flatten
     df_rows = []
+    parse_errors = 0
     for item in items:
         try:
             parsed = parse_data(item)
             df_rows.extend(parsed)
         except Exception as e:
+            parse_errors += 1
+            logger.error(f"Failed to parse DynamoDB item: {e}")
             st.warning(f"Failed to parse item: {e}")
             continue
 
+    if parse_errors > 0:
+        logger.warning(f"Encountered {parse_errors} parse errors out of {len(items)} items")
+
     if not df_rows:
+        logger.warning("No data rows after parsing")
         return pd.DataFrame()
 
+    logger.info(f"Successfully parsed {len(df_rows)} data rows")
     return pd.DataFrame(df_rows)
 
 
@@ -312,8 +398,11 @@ def load_energy_data(gateway_id: str, start_ts: int, end_ts: int):
 start_ts = int(datetime.combine(start_date, datetime.min.time()).replace(tzinfo=UTC).timestamp())
 end_ts = int(datetime.combine(end_date, datetime.max.time()).replace(tzinfo=UTC).timestamp())
 
+logger.info(f"Data range selected: {start_date} to {end_date} ({days_back} days)")
+
 # Clear cache if refresh button is clicked
 if load_data:
+    logger.info("User clicked refresh data button - clearing cache")
     load_energy_data.clear()
     st.sidebar.success("Cache cleared - reloading data...")
 
@@ -321,11 +410,13 @@ with st.spinner(f"Loading energy data from DynamoDB for {days_back} days..."):
     raw = load_energy_data(GATEWAY_ID, start_ts, end_ts)
 
 if raw.empty:
+    logger.error(f"No data found for gateway {GATEWAY_ID} between {start_date} and {end_date}")
     st.error(f"No data found for gateway {GATEWAY_ID} between {start_date} and {end_date}")
     st.info("Please adjust the date range or check if data exists in DynamoDB.")
     st.stop()
 
 # Show data load status
+logger.info(f"Successfully loaded {len(raw)} records from {start_date} to {end_date}")
 st.success(f"✅ Loaded {len(raw)} records | Date range: {start_date} to {end_date}")
 
 # ── Parse timestamps (Unix epoch seconds) ────────────────────────────────────
@@ -335,9 +426,13 @@ raw["timestamp"] = pd.to_datetime(raw["timestamp"], unit="s", utc=True).dt.tz_lo
 # Ensure we have required columns
 required_cols = {"name", "timestamp"}
 if not required_cols.issubset(raw.columns):
+    logger.error(f"Missing required columns: {required_cols - set(raw.columns)}")
+    logger.error(f"Available columns: {list(raw.columns)}")
     st.error(f"Missing columns in DynamoDB data: {required_cols - set(raw.columns)}")
     st.error(f"Available columns: {list(raw.columns)}")
     st.stop()
+
+logger.info(f"Data validation passed - columns: {list(raw.columns)}")
 
 # Check if 'value' column exists, if not try to infer from other columns
 if "value" not in raw.columns:
@@ -355,6 +450,7 @@ if "value" not in raw.columns:
 
 # ── Pivot: long → wide ────────────────────────────────────────────────────────
 METRICS = ["Total kW", "Total kVA", "Total kVAr", "Average PF"]
+logger.info(f"Pivoting data for metrics: {METRICS}")
 df_filtered = raw[raw["name"].isin(METRICS)].copy()
 
 df = (
@@ -370,12 +466,15 @@ df.columns.name = None
 
 missing = [m for m in METRICS if m not in df.columns]
 if missing:
+    logger.warning(f"Metrics not found in data: {missing}")
     st.warning(f"Metrics not found in data: {missing}")
 
 df = df.dropna(subset=[m for m in METRICS if m in df.columns], how="all")
+logger.info(f"Pivoted data shape: {df.shape} (after removing null rows)")
 
 if "Total kW" in df.columns:
     df["Max Demand kW"] = (df["Total kW"] / df["Total kW"].max()) * MIC
+    logger.info("Calculated Max Demand kW column")
 
 # ── Store data in session state for other pages ──────────────────────────────
 st.session_state.df = df
@@ -386,6 +485,7 @@ st.session_state.end_date = end_date
 st.session_state.MIC = MIC
 st.session_state.demand_warning_pct = demand_warning_pct
 st.session_state.pf_target = pf_target
+logger.info("Data stored in session state for multi-page access")
 
 # ── KPI tiles ─────────────────────────────────────────────────────────────────
 peak_kw = df["Total kW"].max() if "Total kW" in df.columns else None
@@ -394,6 +494,12 @@ avg_pf = df["Average PF"].mean() if "Average PF" in df.columns else None
 mic_pct = (peak_kw / MIC) * 100 if peak_kw else None
 demand_risk = peak_kw >= (demand_warning_pct / 100 * MIC) if peak_kw else False
 pf_risk = avg_pf < pf_target if avg_pf else False
+
+logger.info(f"KPIs - Peak kW: {peak_kw:.2f if peak_kw else 'N/A'}, Peak kVA: {peak_kva:.2f if peak_kva else 'N/A'}, Avg PF: {avg_pf:.3f if avg_pf else 'N/A'}")
+if demand_risk:
+    logger.warning(f"Demand risk detected: {peak_kw:.1f} kW exceeds {demand_warning_pct}% of MIC ({MIC} kW)")
+if pf_risk:
+    logger.warning(f"Power factor risk detected: {avg_pf:.3f} below target {pf_target}")
 
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric(
@@ -418,6 +524,8 @@ if pf_risk:
     st.warning(f"⚠️ Avg PF {avg_pf:.3f} is below target {pf_target}. Reactive charges may apply.")
 
 st.markdown("---")
+
+logger.info("Dashboard fully loaded and ready for user interaction")
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────
 tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs(
@@ -508,7 +616,7 @@ with tab1:
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         hovermode="x unified",
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width='stretch')
 
     # Add explanation of metrics
     with st.expander("ℹ️ Understanding Power Metrics"):
@@ -773,7 +881,7 @@ with tab1:
                     "Est Cost (€)": "€{:.2f}",
                 }
             ),
-            use_container_width=True,
+            width='stretch',
             hide_index=True,
         )
 
@@ -1000,7 +1108,7 @@ with tab1:
                 height=400,
             )
 
-            st.plotly_chart(fig_comparison, use_container_width=True)
+            st.plotly_chart(fig_comparison, width='stretch')
 
             # Insights
             st.markdown("### 💡 Key Insights")
@@ -1072,7 +1180,7 @@ with tab2:
             yaxis={"title": "Peak kW", "range": [0, MIC * 1.15], "dtick": 50},
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
-        st.plotly_chart(fig3, use_container_width=True)
+        st.plotly_chart(fig3, width='stretch')
 
         st.subheader("Demand as % of MIC over time")
         df["MIC %"] = (df["Total kW"] / MIC) * 100
@@ -1091,7 +1199,7 @@ with tab2:
             yaxis={"title": "% of MIC", "range": [0, 115], "dtick": 10},
             hovermode="x unified",
         )
-        st.plotly_chart(fig4, use_container_width=True)
+        st.plotly_chart(fig4, width='stretch')
     else:
         st.info("Total kW data not available.")
 
@@ -1198,7 +1306,7 @@ with tab3:
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
 
-        st.plotly_chart(fig_hourly, use_container_width=True)
+        st.plotly_chart(fig_hourly, width='stretch')
 
         # Show key insights
         peak_hour = hourly_avg.loc[hourly_avg["mean"].idxmax(), "hour"]
@@ -1252,7 +1360,7 @@ with tab3:
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
 
-        st.plotly_chart(fig_week, use_container_width=True)
+        st.plotly_chart(fig_week, width='stretch')
 
         # Comparison metrics
         weekday_avg = df_profile[~df_profile["is_weekend"]]["Total kW"].mean()
@@ -1293,7 +1401,7 @@ with tab3:
             height=400,
         )
 
-        st.plotly_chart(fig_daily, use_container_width=True)
+        st.plotly_chart(fig_daily, width='stretch')
 
         # 4. Load Distribution Throughout the Day
         st.markdown("---")
@@ -1360,7 +1468,7 @@ with tab3:
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
 
-        st.plotly_chart(fig_periods, use_container_width=True)
+        st.plotly_chart(fig_periods, width='stretch')
 
         # Insights
         st.markdown("### 💡 Load Pattern Insights")
@@ -1507,7 +1615,7 @@ with tab4:
                     margin={"t": 40, "b": 40},
                 )
 
-                st.plotly_chart(fig_eff, use_container_width=True)
+                st.plotly_chart(fig_eff, width='stretch')
 
                 # Show statistics
                 col1, col2, col3, col4 = st.columns(4)
@@ -1553,7 +1661,7 @@ with tab4:
                     height=300,
                 )
 
-                st.plotly_chart(fig_dist, use_container_width=True)
+                st.plotly_chart(fig_dist, width='stretch')
 
                 st.markdown("---")
 
@@ -1795,7 +1903,7 @@ with tab5:
                             xaxis_title="Date/Time", yaxis_title="Power (kW)", hovermode="x unified", height=500
                         )
 
-                        st.plotly_chart(fig_forecast, use_container_width=True)
+                        st.plotly_chart(fig_forecast, width='stretch')
 
                         # Daily forecast breakdown
                         st.markdown("### 📅 Daily Forecast Breakdown")
@@ -1811,7 +1919,7 @@ with tab5:
                             daily_forecast.style.background_gradient(
                                 subset=["Peak % of MIC"], cmap="RdYlGn_r", vmin=50, vmax=100
                             ),
-                            use_container_width=True,
+                            width='stretch',
                             hide_index=True,
                         )
 
@@ -1987,7 +2095,7 @@ with tab6:
                 xaxis_title="Date/Time", yaxis_title="Power (kW)", hovermode="closest", height=400
             )
 
-            st.plotly_chart(fig_anomaly, use_container_width=True)
+            st.plotly_chart(fig_anomaly, width='stretch')
 
             # Anomaly details
             if n_anomalies > 0:
@@ -2005,7 +2113,7 @@ with tab6:
 
                 st.dataframe(
                     anomaly_table.head(20).style.background_gradient(subset=["Total kW"], cmap="RdYlGn_r"),
-                    use_container_width=True,
+                    width='stretch',
                     hide_index=True,
                 )
 
@@ -2023,7 +2131,7 @@ with tab6:
                         labels={"x": "Hour of Day", "y": "Anomaly Count"},
                         title="Anomalies by Hour",
                     )
-                    st.plotly_chart(fig_hour, use_container_width=True)
+                    st.plotly_chart(fig_hour, width='stretch')
 
                 with col2:
                     # Day of week distribution
@@ -2035,7 +2143,7 @@ with tab6:
                         labels={"x": "Day of Week", "y": "Anomaly Count"},
                         title="Anomalies by Day of Week",
                     )
-                    st.plotly_chart(fig_dow, use_container_width=True)
+                    st.plotly_chart(fig_dow, width='stretch')
 
                 # Insights
                 st.markdown("### 💡 Insights")
@@ -2328,7 +2436,7 @@ with tab7:
                         "Cost per kWh (€)": "€{:.4f}",
                     }
                 ),
-                use_container_width=True,
+                width='stretch',
                 hide_index=True,
             )
 
@@ -2354,7 +2462,7 @@ with tab7:
                 height=400,
             )
 
-            st.plotly_chart(fig_comparison, use_container_width=True)
+            st.plotly_chart(fig_comparison, width='stretch')
 
             # Cost comparison visualization
             st.markdown("### 💰 Cost Comparison")
@@ -2381,7 +2489,7 @@ with tab7:
                 height=400,
             )
 
-            st.plotly_chart(fig_cost, use_container_width=True)
+            st.plotly_chart(fig_cost, width='stretch')
 
             # Insights
             st.markdown("### 💡 Period Insights")
@@ -2460,10 +2568,10 @@ with tab8:
     col_a, col_b = st.columns(2)
     with col_a:
         st.subheader("Raw uploaded data")
-        st.dataframe(raw, use_container_width=True, hide_index=True)
+        st.dataframe(raw, width='stretch', hide_index=True)
     with col_b:
         st.subheader("Pivoted (wide) data")
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.dataframe(df, width='stretch', hide_index=True)
 
     st.download_button(
         "Download pivoted data as CSV",

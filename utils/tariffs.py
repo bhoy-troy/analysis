@@ -42,7 +42,6 @@ INDUSTRIAL_LEU_TARIFF = {
     "eeos_credit": -0.0013,  # EEOS credit (net zero)
     "electricity_tax": 0.001,  # €/kWh
     "vat_rate": 0.09,  # 9%
-
     # Time-of-Use periods (Ireland)
     "peak_hours": [8, 9, 10, 17, 18, 19],  # Peak hours (example, verify from contract)
     "day_hours": list(range(8, 23)),  # 08:00 - 23:00
@@ -59,29 +58,23 @@ NIGHT_SAVER_TARIFF = {
     "name": "Wholesale Energy - General Purpose Night Saver",
     "contract_end": "2026-03-31",
     "max_import_capacity_kva": 15,
-
     # Standing charge
     "standing_charge_per_day": 0.354,  # €/day
-
     # Wholesale energy costs (€/kWh)
     "day_wholesale_energy": 0.1472059,
     "night_wholesale_energy": 0.1342857,
-
     # UoS and Market costs (€/kWh)
     "day_uos_market": 0.1261765,
     "night_uos_market": 0.0560714,
-
     # Supplier charges
     "supplier_capacity_charge_7am_11pm": 0.02123,  # €/kWh during 7am-11pm
     "capacity_socialisation_charge_7am_11pm": -0.0003609,  # Credit during 7am-11pm
-
     # Levies and taxes
     "pso_levy_monthly": 12.91,  # Fixed monthly charge
     "eeos_charge": 0.0013,
     "eeos_credit": -0.0013,
     "electricity_tax": 0.001,  # €/kWh
     "vat_rate": 0.09,  # 9%
-
     # Time periods
     "day_hours": list(range(8, 23)),  # 08:00 - 23:00
     "night_hours": list(range(0, 8)) + [23],  # 23:00 - 08:00
@@ -231,9 +224,15 @@ def calculate_detailed_cost_breakdown(df, tariff=INDUSTRIAL_LEU_TARIFF, days_in_
 
     # Calculate costs for each time period
     total_costs = {
-        "peak": 0, "day": 0, "night": 0,
-        "energy_charge": 0, "network_charges": 0, "supplier_charges": 0,
-        "market_charges": 0, "levies": 0, "taxes": 0
+        "peak": 0,
+        "day": 0,
+        "night": 0,
+        "energy_charge": 0,
+        "network_charges": 0,
+        "supplier_charges": 0,
+        "market_charges": 0,
+        "levies": 0,
+        "taxes": 0,
     }
 
     breakdown = {}
