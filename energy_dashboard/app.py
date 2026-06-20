@@ -310,18 +310,24 @@ def login_page():
             logger.info("OAuth state encoded in URL (no cookies required)")
 
         # Show the login button with JavaScript redirect (same tab)
-        # st.link_button opens new tabs, so we use button + JavaScript redirect
+        # st.link_button opens new tabs, so we use button + meta refresh
         if st.button("🔐 Sign in with Keycloak", type="primary", use_container_width=True):
-            # Use JavaScript to redirect in the same tab
-            import streamlit.components.v1 as components
-            components.html(
+            # Use meta refresh to redirect in the same tab
+            st.markdown(
+                f'<meta http-equiv="refresh" content="0; url={st.session_state.oauth_url}">',
+                unsafe_allow_html=True,
+            )
+            # Also try JavaScript as backup
+            st.markdown(
                 f"""
                 <script>
-                    window.parent.location.href = "{st.session_state.oauth_url}";
+                    window.top.location.href = "{st.session_state.oauth_url}";
                 </script>
                 """,
-                height=0,
+                unsafe_allow_html=True,
             )
+            st.info("Redirecting to Keycloak...")
+            st.stop()
 
         st.markdown("---")
         st.caption("Click the button above to sign in. You will be redirected to the Keycloak login page.")
