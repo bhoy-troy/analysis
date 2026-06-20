@@ -63,6 +63,19 @@ def init_oauth_client():
 
 def handle_oauth_callback():
     """Handle OAuth callback with authorization code."""
+    # Skip callback processing if already authenticated
+    # This prevents Streamlit from processing the callback multiple times in parallel
+    if st.session_state.get("authenticated", False):
+        logger.info("Already authenticated, skipping callback processing")
+        # Clear query parameters to clean up URL
+        try:
+            query_params = st.query_params
+            if "code" in query_params:
+                st.query_params.clear()
+        except AttributeError:
+            pass
+        return
+
     # Get query parameters
     try:
         query_params = st.query_params
@@ -123,6 +136,11 @@ def handle_oauth_callback():
         # CSRF verification is handled by decoding the state successfully
         # (If state was tampered with, decoding would fail above)
 
+        # Set authenticated flag BEFORE token exchange to prevent parallel execution
+        # This acts as a lock - if another callback runs in parallel, it will see this and exit early
+        st.session_state.authenticated = True
+        st.session_state.processed_code = code
+
         try:
             # Exchange code for token
             oauth_client = st.session_state.oauth_client
@@ -165,11 +183,7 @@ def handle_oauth_callback():
                 logger.info("No ID token in response, using userinfo endpoint...")
                 user_info = oauth_client.get_user_info()
 
-            # Mark this code as processed to prevent reuse
-            st.session_state.processed_code = code
-
-            # Store in session state
-            st.session_state.authenticated = True
+            # Store in session state (authenticated and processed_code already set above as lock)
             st.session_state.access_token = token_response["access_token"]
             st.session_state.refresh_token = token_response.get("refresh_token")
             st.session_state.id_token = token_response.get("id_token")
@@ -204,6 +218,11 @@ def handle_oauth_callback():
 
         except Exception as e:
             logger.error(f"Token exchange failed: {e}")
+
+            # Reset authentication flag since exchange failed
+            st.session_state.authenticated = False
+            if "processed_code" in st.session_state:
+                del st.session_state.processed_code
 
             # Clear query parameters immediately to prevent reuse of expired code
             try:
