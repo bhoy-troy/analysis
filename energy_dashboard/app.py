@@ -118,9 +118,40 @@ def handle_oauth_callback():
 
             logger.info("Successfully exchanged authorization code for access token")
 
-            # Get user info
-            user_info = oauth_client.get_user_info()
-            logger.info(f"Retrieved user info: {user_info.get('email', 'unknown')}")
+            # Get user info from ID token (JWT)
+            # The ID token is a JWT that contains user claims (email, name, etc.)
+            id_token = token_response.get("id_token")
+            if id_token:
+                import base64
+                import json
+
+                # Decode JWT payload (middle part of token)
+                try:
+                    # JWT format: header.payload.signature
+                    parts = id_token.split(".")
+                    if len(parts) == 3:
+                        # Decode payload (base64url)
+                        payload = parts[1]
+                        # Add padding if needed
+                        padding = len(payload) % 4
+                        if padding:
+                            payload += "=" * (4 - padding)
+                        payload_decoded = base64.urlsafe_b64decode(payload).decode("utf-8")
+                        user_info = json.loads(payload_decoded)
+                        logger.info(f"Decoded ID token claims: {list(user_info.keys())}")
+                        logger.info(f"User email: {user_info.get('email', 'N/A')}")
+                        logger.info(f"User preferred_username: {user_info.get('preferred_username', 'N/A')}")
+                    else:
+                        raise ValueError("Invalid JWT format")
+                except Exception as e:
+                    logger.error(f"Failed to decode ID token: {e}")
+                    # Fallback to userinfo endpoint
+                    logger.info("Falling back to userinfo endpoint...")
+                    user_info = oauth_client.get_user_info()
+            else:
+                # No ID token, use userinfo endpoint
+                logger.info("No ID token in response, using userinfo endpoint...")
+                user_info = oauth_client.get_user_info()
 
             # Store in session state
             st.session_state.authenticated = True
