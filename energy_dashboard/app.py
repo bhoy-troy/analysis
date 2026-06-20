@@ -375,13 +375,19 @@ def logout():
     username = st.session_state.get("username", "unknown")
     logger.info(f"Logout initiated for user: {username}")
 
-    # Revoke tokens in Keycloak
+    # Get Keycloak logout URL (revokes tokens and returns redirect URL)
+    logout_url = None
     try:
         oauth_client = st.session_state.oauth_client
-        oauth_client.logout(st.session_state.get("refresh_token"))
-        logger.info(f"Keycloak tokens revoked for user: {username}")
+        # Pass id_token to logout for proper session termination
+        oauth_client.id_token = st.session_state.get("id_token")
+        logout_url = oauth_client.logout(
+            refresh_token=st.session_state.get("refresh_token"),
+            redirect_uri=oauth_client.redirect_uri  # Redirect back to app after logout
+        )
+        logger.info(f"Keycloak logout URL generated: {logout_url[:50]}...")
     except Exception as e:
-        logger.warning(f"Token revocation failed (continuing anyway): {e}")
+        logger.warning(f"Failed to get Keycloak logout URL (continuing anyway): {e}")
 
     # Clear session state
     st.session_state.authenticated = False
@@ -411,7 +417,25 @@ def logout():
 
     logger.info(f"Session cleared and cookie deleted for user: {username}")
 
-    st.rerun()
+    # Redirect to Keycloak logout endpoint if available
+    if logout_url:
+        st.markdown(
+            f'<meta http-equiv="refresh" content="0; url={logout_url}">',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f"""
+            <script>
+                window.top.location.href = "{logout_url}";
+            </script>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.info("Logging out from Keycloak...")
+        st.stop()
+    else:
+        # No Keycloak logout URL, just reload the app
+        st.rerun()
 
 
 # Initialize OAuth client
