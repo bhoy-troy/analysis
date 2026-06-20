@@ -309,15 +309,40 @@ def login_page():
             logger.info(f"Generated Keycloak login URL: {auth_url[:50]}...")
             logger.info("OAuth state encoded in URL (no cookies required)")
 
-        # Show the login link
-        st.link_button(
-            "🔐 Sign in with Keycloak",
-            st.session_state.oauth_url,
-            type="primary",
-        )
+        # Show the login button (opens in same tab for OAuth redirect)
+        # Using HTML + JavaScript to redirect in same tab instead of st.link_button (which opens new tab)
+        import streamlit.components.v1 as components
+
+        # Create a styled button that redirects in the same tab
+        button_html = f"""
+        <style>
+            .oauth-button {{
+                background-color: #ff4b4b;
+                color: white;
+                padding: 0.75rem 1.5rem;
+                border: none;
+                border-radius: 0.5rem;
+                font-size: 1rem;
+                font-weight: 600;
+                cursor: pointer;
+                width: 100%;
+                text-align: center;
+                display: block;
+                text-decoration: none;
+                transition: background-color 0.2s;
+            }}
+            .oauth-button:hover {{
+                background-color: #e03e3e;
+            }}
+        </style>
+        <a href="{st.session_state.oauth_url}" class="oauth-button">
+            🔐 Sign in with Keycloak
+        </a>
+        """
+        components.html(button_html, height=80)
 
         st.markdown("---")
-        st.caption("Click the button above to sign in. You will be redirected to the Keycloak login page.")
+        st.caption("Click the button above to sign in. You will be redirected to the Keycloak login page in this tab.")
 
     except Exception as e:
         logger.error(f"Failed to generate authorization URL: {e}")
