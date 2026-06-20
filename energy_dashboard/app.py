@@ -378,8 +378,27 @@ if not check_authentication():
     st.stop()
 
 # ── Main Dashboard (only shown if authenticated) ──────────────────────────────
-st.title("Energy Usage Dashboard")
-st.caption("Connected Resource & Energy Intelligence Monitoring")
+# Header with hamburger menu
+col1, col2 = st.columns([6, 1])
+with col1:
+    st.title("Energy Usage Dashboard")
+    st.caption("Connected Resource & Energy Intelligence Monitoring")
+with col2:
+    # Hamburger menu with user dropdown
+    with st.popover("☰", use_container_width=True):
+        st.markdown("### 👤 User Account")
+
+        # Display username/email
+        if "user_email" in st.session_state:
+            st.info(f"**Email:** {st.session_state.user_email}")
+        if "username" in st.session_state:
+            st.info(f"**Username:** {st.session_state.username}")
+
+        st.markdown("---")
+
+        # Logout button
+        if st.button("🚪 Logout", type="primary", use_container_width=True):
+            logout()
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 st.sidebar.header("Data Selection")
@@ -475,16 +494,7 @@ with st.sidebar.expander("📋 View Tariff Rates"):
     st.markdown("- **Night**: 23:00 - 08:00")
     st.markdown("- **Peak**: 08:00-11:00, 17:00-20:00 (verify)")
 
-# User info and logout button at bottom of sidebar
-st.sidebar.markdown("---")
-st.sidebar.markdown("### 👤 User")
-if "user_email" in st.session_state:
-    st.sidebar.info(f"Logged in as: {st.session_state.user_email}")
-elif "username" in st.session_state:
-    st.sidebar.info(f"Logged in as: {st.session_state.username}")
-
-if st.sidebar.button("🚪 Logout", width='stretch'):
-    logout()
+# User info moved to hamburger menu in header
 
 
 # ── Load data from DynamoDB ───────────────────────────────────────────────────
