@@ -80,6 +80,18 @@ def handle_oauth_callback():
         if isinstance(state, list):
             state = state[0]
 
+        # Prevent processing the same code multiple times
+        # Each authorization code can only be used once
+        if "processed_code" in st.session_state and st.session_state.processed_code == code:
+            logger.info(f"Skipping already processed code: {code[:20]}...")
+            # Clear query parameters and redirect to clean URL
+            try:
+                st.query_params.clear()
+            except AttributeError:
+                st.experimental_set_query_params()
+            st.rerun()
+            return
+
         logger.info(f"Received OAuth callback with code: {code[:20]}...")
         logger.info(f"Callback state parameter: {state[:20] if state else 'None'}...")
 
@@ -153,6 +165,9 @@ def handle_oauth_callback():
                 logger.info("No ID token in response, using userinfo endpoint...")
                 user_info = oauth_client.get_user_info()
 
+            # Mark this code as processed to prevent reuse
+            st.session_state.processed_code = code
+
             # Store in session state
             st.session_state.authenticated = True
             st.session_state.access_token = token_response["access_token"]
@@ -177,7 +192,7 @@ def handle_oauth_callback():
             if "oauth_code_verifier" in st.session_state:
                 del st.session_state.oauth_code_verifier
 
-            # Clear query parameters
+            # Clear query parameters immediately to prevent reuse
             try:
                 st.query_params.clear()
             except AttributeError:
@@ -315,6 +330,7 @@ def logout():
         "oauth_url",
         "oauth_state_value",
         "oauth_code_verifier",
+        "processed_code",
     ]:
         if key in st.session_state:
             del st.session_state[key]
