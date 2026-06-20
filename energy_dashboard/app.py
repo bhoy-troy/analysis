@@ -189,6 +189,9 @@ def handle_oauth_callback():
             st.session_state.id_token = token_response.get("id_token")
             st.session_state.user_email = user_info.get("email")
             st.session_state.username = user_info.get("preferred_username")
+            st.session_state.user_full_name = user_info.get("name")  # Full name from Keycloak
+            st.session_state.user_given_name = user_info.get("given_name")  # First name
+            st.session_state.user_family_name = user_info.get("family_name")  # Last name
 
             # Set cookie with current timestamp (expires in 60 minutes)
             login_timestamp = str(datetime.now(UTC).timestamp())
@@ -359,6 +362,9 @@ def logout():
         "id_token",
         "username",
         "user_email",
+        "user_full_name",
+        "user_given_name",
+        "user_family_name",
         "oauth_url",
         "oauth_state_value",
         "oauth_code_verifier",
@@ -401,11 +407,25 @@ with col2:
     with st.popover("☰", use_container_width=True):
         st.markdown("### 👤 User Account")
 
-        # Display username/email
-        if "user_email" in st.session_state:
-            st.info(f"**Email:** {st.session_state.user_email}")
-        if "username" in st.session_state:
-            st.info(f"**Username:** {st.session_state.username}")
+        # Display full name if available
+        if "user_full_name" in st.session_state and st.session_state.user_full_name:
+            st.markdown(f"**{st.session_state.user_full_name}**")
+        elif "user_given_name" in st.session_state and st.session_state.user_given_name:
+            # Fallback to first name if full name not available
+            full_name_parts = [st.session_state.user_given_name]
+            if "user_family_name" in st.session_state and st.session_state.user_family_name:
+                full_name_parts.append(st.session_state.user_family_name)
+            st.markdown(f"**{' '.join(full_name_parts)}**")
+
+        # Display username
+        if "username" in st.session_state and st.session_state.username:
+            st.caption(f"@{st.session_state.username}")
+
+        st.markdown("---")
+
+        # Display email
+        if "user_email" in st.session_state and st.session_state.user_email:
+            st.text(f"📧 {st.session_state.user_email}")
 
         st.markdown("---")
 
