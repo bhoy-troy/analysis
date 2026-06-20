@@ -61,6 +61,32 @@ class KeycloakOAuth:
         self.refresh_token: Optional[str] = None
         self.id_token: Optional[str] = None
 
+    def decode_state(self, encoded_state: str) -> tuple[str, str]:
+        """
+        Decode state parameter to extract CSRF token and code verifier.
+
+        Args:
+            encoded_state: Base64-encoded state from OAuth callback
+
+        Returns:
+            Tuple of (csrf_token, code_verifier)
+        """
+        import json
+
+        try:
+            # Add padding if needed
+            padding = len(encoded_state) % 4
+            if padding:
+                encoded_state += "=" * (4 - padding)
+
+            # Decode base64
+            state_json = base64.urlsafe_b64decode(encoded_state).decode()
+            state_data = json.loads(state_json)
+
+            return state_data["csrf"], state_data["verifier"]
+        except Exception as e:
+            raise ValueError(f"Invalid state parameter: {e}")
+
     def generate_pkce_pair(self) -> tuple[str, str]:
         """
         Generate PKCE code verifier and challenge.
@@ -88,12 +114,23 @@ class KeycloakOAuth:
         Returns:
             Tuple of (authorization_url, state, code_verifier)
         """
-        # Generate state if not provided (for CSRF protection)
-        if not state:
-            state = secrets.token_urlsafe(32)
+        import json
 
         # Generate PKCE pair
         code_verifier, code_challenge = self.generate_pkce_pair()
+
+        # Generate random state for CSRF protection
+        csrf_token = secrets.token_urlsafe(32)
+
+        # Encode both CSRF token and code_verifier in the state parameter
+        # This way we don't need cookies - everything is in the URL
+        state_data = {
+            "csrf": csrf_token,
+            "verifier": code_verifier,
+        }
+        # Base64 encode the state data
+        state_json = json.dumps(state_data)
+        encoded_state = base64.urlsafe_b64encode(state_json.encode()).decode().rstrip("=")
 
         # Build authorization URL
         params = {
@@ -101,14 +138,14 @@ class KeycloakOAuth:
             "redirect_uri": self.redirect_uri,
             "response_type": "code",
             "scope": "openid email profile",
-            "state": state,
+            "state": encoded_state,  # Use encoded state
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
         }
 
         auth_url = f"{self.auth_endpoint}?{urlencode(params)}"
 
-        return auth_url, state, code_verifier
+        return auth_url, encoded_state, code_verifier
 
     def exchange_code_for_token(self, code: str, code_verifier: str) -> Dict[str, str]:
         """

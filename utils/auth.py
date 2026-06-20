@@ -1,8 +1,11 @@
+import logging
 import os
 from typing import Dict, Optional
 
 import requests
 from keycloak import KeycloakOpenID
+
+logger = logging.getLogger(__name__)
 
 
 class KeycloakAuthenticator:
@@ -71,6 +74,7 @@ class KeycloakAuthenticator:
         Raises:
             Exception: If authentication fails
         """
+        logger.info(f"Authenticating using username: {username}")
         token_url = f"{self.server_url}/realms/{self.realm}/protocol/openid-connect/token"
 
         # Use data parameter for OAuth2 token request
@@ -112,6 +116,8 @@ class KeycloakAuthenticator:
         Raises:
             Exception: If authentication fails
         """
+        logger.info(f"Authenticating using client credentials")
+
         if not self.client_secret:
             raise ValueError("Client secret required for client credentials flow")
 
@@ -151,9 +157,11 @@ class KeycloakAuthenticator:
             Exception: If refresh fails or no refresh token available
         """
         if not self.refresh_token:
+            logger.error("No refresh token available")
             raise ValueError("No refresh token available")
 
         try:
+            logger.info("Refreshing access token")
             token = self.keycloak_openid.refresh_token(self.refresh_token)
 
             # Update tokens
@@ -179,6 +187,7 @@ class KeycloakAuthenticator:
             raise ValueError("No access token available")
 
         try:
+            logger.info("Getting user info for access token")
             return self.keycloak_openid.userinfo(self.access_token)
         except Exception as e:
             raise Exception(f"Failed to get user info: {str(e)}")
@@ -194,6 +203,7 @@ class KeycloakAuthenticator:
             Dict containing token introspection results (active, exp, iat, etc.)
         """
         token_to_check = token or self.access_token
+        logger.info(f"Introspecting token")
         if not token_to_check:
             raise ValueError("No token available to introspect")
 
@@ -206,6 +216,7 @@ class KeycloakAuthenticator:
         """
         Logout and revoke tokens.
         """
+        logger.info(f"Logout and revoke tokens")
         if self.refresh_token:
             try:
                 self.keycloak_openid.logout(self.refresh_token)
@@ -224,7 +235,9 @@ class KeycloakAuthenticator:
         Returns:
             True if token is valid, False otherwise
         """
+        logger.info("Checking if token is valid")
         if not self.access_token:
+            logger.error("No access token available")
             return False
 
         try:
@@ -244,6 +257,7 @@ class KeycloakAuthenticator:
             headers = auth.get_authorization_header()
             response = requests.get(url, headers=headers)
         """
+        logger.info("Getting authorization header")
         if not self.access_token:
             raise ValueError("No access token available")
 

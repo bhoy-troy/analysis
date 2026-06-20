@@ -5,6 +5,8 @@ Analysis and calculation functions for temperature data.
 import math
 
 import pandas as pd
+import logging
+logger = logging.getLogger(__name__)
 
 
 def detect_cooling_cycles(cabinet_data, temp_threshold=0.5):

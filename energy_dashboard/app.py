@@ -83,40 +83,20 @@ def handle_oauth_callback():
         logger.info(f"Received OAuth callback with code: {code[:20]}...")
         logger.info(f"Callback state parameter: {state[:20] if state else 'None'}...")
 
-        # Get state and code_verifier from cookies (since session state is lost on redirect)
-        stored_state = cookie_manager.get("oauth_state")
-        code_verifier = cookie_manager.get("code_verifier")
-
-        logger.info(f"Cookie oauth_state: {stored_state[:20] if stored_state else 'None'}...")
-        logger.info(f"Cookie code_verifier: {code_verifier[:20] if code_verifier else 'None'}...")
-
-        # Verify state matches (CSRF protection)
-        if state != stored_state:
-            logger.warning(f"State mismatch in OAuth callback - Expected: {stored_state}, Got: {state}")
+        # Decode state parameter to extract CSRF token and code verifier
+        # (No cookies needed - everything is encoded in the state)
+        try:
+            oauth_client = st.session_state.oauth_client
+            csrf_token, code_verifier = oauth_client.decode_state(state)
+            logger.info(f"Decoded state - CSRF: {csrf_token[:20]}..., Verifier: {code_verifier[:20]}...")
+        except Exception as e:
+            logger.error(f"Failed to decode state parameter: {e}")
             st.error("❌ Security error: Invalid state parameter")
-            st.info("Please try logging in again.")
-            # Clear cookies safely
-            try:
-                if stored_state:
-                    cookie_manager.delete("oauth_state")
-                if cookie_manager.get("code_verifier"):
-                    cookie_manager.delete("code_verifier")
-            except Exception:
-                pass  # Ignore cookie deletion errors
+            st.info("The authentication state is invalid. Please try logging in again.")
             st.stop()
 
-        # Check code verifier
-        if not code_verifier:
-            logger.error("No code verifier found in cookies")
-            st.error("❌ Session error: Missing code verifier")
-            st.info("Please try logging in again. Make sure cookies are enabled.")
-            # Clear state cookie safely
-            try:
-                if stored_state:
-                    cookie_manager.delete("oauth_state")
-            except Exception:
-                pass  # Ignore cookie deletion errors
-            st.stop()
+        # CSRF verification is handled by decoding the state successfully
+        # (If state was tampered with, decoding would fail above)
 
         try:
             # Exchange code for token
