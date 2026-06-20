@@ -193,11 +193,19 @@ def handle_oauth_callback():
             st.session_state.user_given_name = user_info.get("given_name")  # First name
             st.session_state.user_family_name = user_info.get("family_name")  # Last name
 
-            # Set cookie with current timestamp (expires in 60 minutes)
-            login_timestamp = str(datetime.now(UTC).timestamp())
+            # Set cookie with user session data (expires in 60 minutes)
+            import json
+            session_data = {
+                "timestamp": datetime.now(UTC).timestamp(),
+                "email": st.session_state.user_email,
+                "username": st.session_state.username,
+                "full_name": st.session_state.get("user_full_name"),
+                "given_name": st.session_state.get("user_given_name"),
+                "family_name": st.session_state.get("user_family_name"),
+            }
             cookie_manager.set(
                 "energy_auth",
-                login_timestamp,
+                json.dumps(session_data),
                 expires_at=datetime.now(UTC) + timedelta(minutes=60),
             )
 
@@ -261,13 +269,34 @@ def check_authentication():
         if auth_cookie:
             # Check if cookie has valid timestamp and hasn't expired
             try:
-                login_time = float(auth_cookie)
+                import json
+                # Try to parse as JSON (new format with user data)
+                try:
+                    session_data = json.loads(auth_cookie)
+                    login_time = session_data.get("timestamp")
+                    if not login_time:
+                        raise ValueError("No timestamp in session data")
+                except (json.JSONDecodeError, TypeError):
+                    # Old format (just timestamp string)
+                    login_time = float(auth_cookie)
+                    session_data = None
+
                 current_time = datetime.now(UTC).timestamp()
 
                 # Check if less than 60 minutes (3600 seconds) have passed
                 if (current_time - login_time) < 3600:
                     st.session_state.authenticated = True
-                    logger.info("User authenticated via cookie (session restored)")
+
+                    # Restore user data from cookie if available
+                    if session_data:
+                        st.session_state.user_email = session_data.get("email")
+                        st.session_state.username = session_data.get("username")
+                        st.session_state.user_full_name = session_data.get("full_name")
+                        st.session_state.user_given_name = session_data.get("given_name")
+                        st.session_state.user_family_name = session_data.get("family_name")
+                        logger.info(f"Session restored from cookie for user: {session_data.get('email', 'unknown')}")
+                    else:
+                        logger.info("User authenticated via cookie (session restored, no user data)")
                 else:
                     # Cookie expired, remove it
                     try:
