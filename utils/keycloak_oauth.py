@@ -26,6 +26,7 @@ class KeycloakOAuth:
         server_url: Optional[str] = None,
         realm: str = "creim",
         client_id: Optional[str] = None,
+        client_secret: Optional[str] = None,
         redirect_uri: Optional[str] = None,
     ):
         """
@@ -35,11 +36,13 @@ class KeycloakOAuth:
             server_url: Keycloak server URL (default: from env KEYCLOAK_SERVER_URL)
             realm: Keycloak realm name (default: creim)
             client_id: Client ID (default: from env KEYCLOAK_CLIENT_ID)
+            client_secret: Client secret for confidential clients (default: from env KEYCLOAK_CLIENT_SECRET)
             redirect_uri: Redirect URI after login (default: from env KEYCLOAK_REDIRECT_URI)
         """
         self.server_url = (server_url or os.getenv("KEYCLOAK_SERVER_URL", "")).rstrip("/")
         self.realm = realm or os.getenv("KEYCLOAK_REALM", "creim")
         self.client_id = client_id or os.getenv("KEYCLOAK_CLIENT_ID")
+        self.client_secret = client_secret or os.getenv("KEYCLOAK_CLIENT_SECRET")
         self.redirect_uri = redirect_uri or os.getenv("KEYCLOAK_REDIRECT_URI", "http://localhost:8501")
 
         if not self.server_url:
@@ -129,6 +132,10 @@ class KeycloakOAuth:
             "code_verifier": code_verifier,
         }
 
+        # Add client_secret if available (for confidential clients)
+        if self.client_secret:
+            data["client_secret"] = self.client_secret
+
         try:
             response = requests.post(self.token_endpoint, data=data, timeout=10)
             response.raise_for_status()
@@ -164,6 +171,10 @@ class KeycloakOAuth:
             "client_id": self.client_id,
             "refresh_token": refresh_token,
         }
+
+        # Add client_secret if available (for confidential clients)
+        if self.client_secret:
+            data["client_secret"] = self.client_secret
 
         try:
             response = requests.post(self.token_endpoint, data=data, timeout=10)
