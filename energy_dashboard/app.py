@@ -91,9 +91,14 @@ def handle_oauth_callback():
             logger.warning(f"State mismatch in OAuth callback - Expected: {stored_state}, Got: {state}")
             st.error("❌ Security error: Invalid state parameter")
             st.info("Please try logging in again.")
-            # Clear cookies
-            cookie_manager.delete("oauth_state")
-            cookie_manager.delete("code_verifier")
+            # Clear cookies safely
+            try:
+                if stored_state:
+                    cookie_manager.delete("oauth_state")
+                if cookie_manager.get("code_verifier"):
+                    cookie_manager.delete("code_verifier")
+            except Exception:
+                pass  # Ignore cookie deletion errors
             st.stop()
 
         # Check code verifier
@@ -101,6 +106,12 @@ def handle_oauth_callback():
             logger.error("No code verifier found in cookies")
             st.error("❌ Session error: Missing code verifier")
             st.info("Please try logging in again. Make sure cookies are enabled.")
+            # Clear state cookie safely
+            try:
+                if stored_state:
+                    cookie_manager.delete("oauth_state")
+            except Exception:
+                pass  # Ignore cookie deletion errors
             st.stop()
 
         try:
@@ -131,8 +142,13 @@ def handle_oauth_callback():
             )
 
             # Clear OAuth temporary data from cookies
-            cookie_manager.delete("oauth_state")
-            cookie_manager.delete("code_verifier")
+            try:
+                if cookie_manager.get("oauth_state"):
+                    cookie_manager.delete("oauth_state")
+                if cookie_manager.get("code_verifier"):
+                    cookie_manager.delete("code_verifier")
+            except Exception as e:
+                logger.warning(f"Failed to delete OAuth cookies (ignoring): {e}")
 
             # Clear OAuth temporary data from session state
             if "oauth_url" in st.session_state:
@@ -187,8 +203,11 @@ def check_authentication():
                     logger.info("User authenticated via cookie (session restored)")
                 else:
                     # Cookie expired, remove it
-                    cookie_manager.delete("energy_auth")
-                    logger.info("Authentication cookie expired and removed")
+                    try:
+                        cookie_manager.delete("energy_auth")
+                        logger.info("Authentication cookie expired and removed")
+                    except Exception as e:
+                        logger.warning(f"Failed to delete expired cookie (ignoring): {e}")
             except (ValueError, TypeError) as e:
                 # Invalid cookie format, ignore
                 logger.warning(f"Invalid authentication cookie format: {e}")
@@ -275,7 +294,12 @@ def logout():
             del st.session_state[key]
 
     # Clear the authentication cookie
-    cookie_manager.delete("energy_auth")
+    try:
+        if cookie_manager.get("energy_auth"):
+            cookie_manager.delete("energy_auth")
+    except Exception as e:
+        logger.warning(f"Failed to delete auth cookie (ignoring): {e}")
+
     logger.info(f"Session cleared and cookie deleted for user: {username}")
 
     st.rerun()
