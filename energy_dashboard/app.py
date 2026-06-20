@@ -92,7 +92,20 @@ def handle_oauth_callback():
         except Exception as e:
             logger.error(f"Failed to decode state parameter: {e}")
             st.error("❌ Security error: Invalid state parameter")
-            st.info("The authentication state is invalid. Please try logging in again.")
+            st.warning(
+                """
+                This OAuth callback appears to be from an older session or invalid format.
+
+                Click the button below to clear the URL and start fresh.
+                """
+            )
+            if st.button("🔄 Clear and Try Again", type="primary"):
+                # Clear query parameters
+                try:
+                    st.query_params.clear()
+                except AttributeError:
+                    st.experimental_set_query_params()
+                st.rerun()
             st.stop()
 
         # CSRF verification is handled by decoding the state successfully
@@ -145,13 +158,24 @@ def handle_oauth_callback():
 
         except Exception as e:
             logger.error(f"Token exchange failed: {e}")
+
+            # Clear query parameters immediately to prevent reuse of expired code
+            try:
+                st.query_params.clear()
+            except AttributeError:
+                st.experimental_set_query_params()
+
             st.error(f"❌ Authentication failed: {e}")
-            if st.button("Try Again"):
-                try:
-                    st.query_params.clear()
-                except AttributeError:
-                    st.experimental_set_query_params()
-                st.rerun()
+            st.info(
+                """
+                **Common causes:**
+                - Authorization code expired (codes are valid for 60 seconds)
+                - Code already used (each code can only be used once)
+                - Page was refreshed after authentication
+
+                Click the "Sign in with Keycloak" button below to try again.
+                """
+            )
             st.stop()
 
 

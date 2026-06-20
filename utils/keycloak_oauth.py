@@ -161,6 +161,9 @@ class KeycloakOAuth:
         Raises:
             Exception: If token exchange fails
         """
+        import logging
+        logger = logging.getLogger(__name__)
+
         data = {
             "grant_type": "authorization_code",
             "client_id": self.client_id,
@@ -173,10 +176,20 @@ class KeycloakOAuth:
         if self.client_secret:
             data["client_secret"] = self.client_secret
 
+        logger.info(f"Exchanging code at: {self.token_endpoint}")
+        logger.info(f"Client ID: {self.client_id}")
+        logger.info(f"Redirect URI: {self.redirect_uri}")
+
         try:
             response = requests.post(self.token_endpoint, data=data, timeout=10)
+            logger.info(f"Token exchange response status: {response.status_code}")
             response.raise_for_status()
             token_data = response.json()
+
+            logger.info(f"Token response keys: {list(token_data.keys())}")
+            logger.info(f"Access token type: {token_data.get('token_type')}")
+            logger.info(f"Expires in: {token_data.get('expires_in')} seconds")
+            logger.info(f"Scope: {token_data.get('scope')}")
 
             # Store tokens
             self.access_token = token_data["access_token"]
@@ -186,8 +199,10 @@ class KeycloakOAuth:
             return token_data
 
         except requests.exceptions.HTTPError as e:
+            logger.error(f"Token exchange HTTP error: {e.response.status_code} - {e.response.text}")
             raise Exception(f"Token exchange failed: HTTP {e.response.status_code} - {e.response.text}")
         except Exception as e:
+            logger.error(f"Token exchange error: {str(e)}")
             raise Exception(f"Token exchange failed: {str(e)}")
 
     def refresh_access_token(self, refresh_token: str) -> Dict[str, str]:
@@ -243,20 +258,29 @@ class KeycloakOAuth:
         Raises:
             Exception: If request fails
         """
+        import logging
+        logger = logging.getLogger(__name__)
+
         token = access_token or self.access_token
         if not token:
             raise ValueError("No access token available")
+
+        logger.info(f"Calling userinfo endpoint: {self.userinfo_endpoint}")
+        logger.info(f"Access token (first 20 chars): {token[:20]}...")
 
         try:
             response = requests.get(
                 self.userinfo_endpoint, headers={"Authorization": f"Bearer {token}"}, timeout=10
             )
+            logger.info(f"Userinfo response status: {response.status_code}")
             response.raise_for_status()
             return response.json()
 
         except requests.exceptions.HTTPError as e:
+            logger.error(f"Userinfo HTTP error: {e.response.status_code} - {e.response.text}")
             raise Exception(f"Failed to get user info: HTTP {e.response.status_code} - {e.response.text}")
         except Exception as e:
+            logger.error(f"Userinfo error: {str(e)}")
             raise Exception(f"Failed to get user info: {str(e)}")
 
     def logout(self, refresh_token: Optional[str] = None, redirect_uri: Optional[str] = None) -> str:
