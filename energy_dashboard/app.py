@@ -125,16 +125,7 @@ def handle_oauth_callback():
                 expires_at=datetime.now(UTC) + timedelta(minutes=60),
             )
 
-            # Clear OAuth temporary data from cookies
-            try:
-                if cookie_manager.get("oauth_state"):
-                    cookie_manager.delete("oauth_state")
-                if cookie_manager.get("code_verifier"):
-                    cookie_manager.delete("code_verifier")
-            except Exception as e:
-                logger.warning(f"Failed to delete OAuth cookies (ignoring): {e}")
-
-            # Clear OAuth temporary data from session state
+            # Clear OAuth temporary data from session state (no cookies used for OAuth)
             if "oauth_url" in st.session_state:
                 del st.session_state.oauth_url
             if "oauth_state_value" in st.session_state:
@@ -216,30 +207,18 @@ def login_page():
     )
 
     try:
-        # Check if cookies are already set
-        existing_state = cookie_manager.get("oauth_state")
-        existing_verifier = cookie_manager.get("code_verifier")
-
-        # Generate authorization URL only if not already generated
-        if "oauth_url" not in st.session_state or not existing_state or not existing_verifier:
+        # Generate authorization URL only once per session
+        if "oauth_url" not in st.session_state:
             oauth_client = st.session_state.oauth_client
             auth_url, state, code_verifier = oauth_client.get_authorization_url()
 
-            # Store in session state
+            # Store in session state (no cookies needed - state contains everything)
             st.session_state.oauth_url = auth_url
             st.session_state.oauth_state_value = state
             st.session_state.oauth_code_verifier = code_verifier
 
-            # Store state and code verifier in cookies (only if not already set)
-            if not existing_state:
-                cookie_manager.set("oauth_state", state, expires_at=datetime.now(UTC) + timedelta(minutes=10))
-                logger.info("Set oauth_state cookie")
-
-            if not existing_verifier:
-                cookie_manager.set("code_verifier", code_verifier, expires_at=datetime.now(UTC) + timedelta(minutes=10))
-                logger.info("Set code_verifier cookie")
-
             logger.info(f"Generated Keycloak login URL: {auth_url[:50]}...")
+            logger.info("OAuth state encoded in URL (no cookies required)")
 
         # Show the login link
         st.link_button(
@@ -249,25 +228,7 @@ def login_page():
         )
 
         st.markdown("---")
-
-        # Check if cookies are set
-        oauth_state_cookie = cookie_manager.get("oauth_state")
-        code_verifier_cookie = cookie_manager.get("code_verifier")
-
-        if not oauth_state_cookie or not code_verifier_cookie:
-            st.warning("⚠️ **Important:** Wait for the cookies to load before clicking the button above!")
-            st.info("The authentication state is being prepared. If this message persists, try refreshing the page.")
-
         st.caption("Click the button above to sign in. You will be redirected to the Keycloak login page.")
-
-        # Debug info (can be removed later)
-        with st.expander("🔍 Debug Info (OAuth State)"):
-            st.write("Cookies status:", {
-                "oauth_state": oauth_state_cookie[:20] + "..." if oauth_state_cookie else "❌ Not set",
-                "code_verifier": code_verifier_cookie[:20] + "..." if code_verifier_cookie else "❌ Not set",
-                "session_state_url": "✓ Set" if "oauth_url" in st.session_state else "❌ Not set",
-            })
-            st.caption("Both cookies must be set before clicking the login button.")
 
     except Exception as e:
         logger.error(f"Failed to generate authorization URL: {e}")
