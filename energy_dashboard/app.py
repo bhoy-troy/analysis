@@ -1371,6 +1371,49 @@ with tab1:
     else:
         st.info("Need at least 7 days of data for week-over-week comparison")
 
+    # Cumulative Energy Consumption
+    st.markdown("---")
+    st.markdown("### 📈 Cumulative Energy Consumption")
+
+    # Calculate cumulative kWh
+    df_cumulative = df.copy()
+    df_cumulative["kWh"] = df_cumulative["Total kW"] / 4  # 15-min intervals → kWh
+    df_cumulative["Cumulative kWh"] = df_cumulative["kWh"].cumsum()
+
+    fig_cumulative = go.Figure()
+
+    fig_cumulative.add_trace(
+        go.Scatter(
+            x=df_cumulative["timestamp"],
+            y=df_cumulative["Cumulative kWh"],
+            name="Cumulative kWh",
+            fill="tozeroy",
+            line={"color": "#3B82F6", "width": 2},
+        )
+    )
+
+    fig_cumulative.update_layout(
+        xaxis={"title": "Date"},
+        yaxis={"title": "Cumulative Energy (kWh)"},
+        height=350,
+        hovermode="x unified",
+    )
+
+    st.plotly_chart(fig_cumulative, use_container_width=True)
+
+    # Show total
+    total_kwh = df_cumulative["Cumulative kWh"].iloc[-1]
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric("Total Energy", f"{total_kwh:,.0f} kWh")
+    with col2:
+        days = (df["timestamp"].max() - df["timestamp"].min()).days
+        avg_daily = total_kwh / days if days > 0 else 0
+        st.metric("Avg Daily", f"{avg_daily:,.0f} kWh/day")
+    with col3:
+        avg_hourly = total_kwh / (days * 24) if days > 0 else 0
+        st.metric("Avg Hourly", f"{avg_hourly:,.1f} kWh/hr")
+
     # Period Comparison (moved from tab7)
     st.markdown("---")
     with st.expander("📊 Period Comparison Analysis", expanded=False):
