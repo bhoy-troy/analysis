@@ -2289,6 +2289,100 @@ with tab2:
         for insight in insights:
             st.info(insight)
 
+        # Calendar Heatmap
+        st.markdown("---")
+        st.markdown("### 📅 Calendar Heatmap - Daily Average Load")
+        st.markdown("Daily average kW shown as color intensity. Darker colors = higher consumption.")
+
+        # Prepare daily data
+        daily_avg = df.groupby(df["timestamp"].dt.date)["Total kW"].mean().reset_index()
+        daily_avg.columns = ["date", "avg_kw"]
+        daily_avg["date"] = pd.to_datetime(daily_avg["date"])
+        daily_avg["year"] = daily_avg["date"].dt.year
+        daily_avg["month"] = daily_avg["date"].dt.month
+        daily_avg["day"] = daily_avg["date"].dt.day
+        daily_avg["day_of_week"] = daily_avg["date"].dt.dayofweek
+        daily_avg["week_of_year"] = daily_avg["date"].dt.isocalendar().week
+
+        # Create heatmap using plotly
+        fig_calendar = go.Figure()
+
+        # Get unique years and months
+        for year in sorted(daily_avg["year"].unique()):
+            for month in range(1, 13):
+                month_data = daily_avg[(daily_avg["year"] == year) & (daily_avg["month"] == month)]
+
+                if len(month_data) == 0:
+                    continue
+
+                # Create grid for calendar
+                # Rows = weeks, Cols = days of week (Mon-Sun)
+                z_data = []
+                text_data = []
+                hover_data = []
+
+                # Get first day of month and calculate offset
+                first_day = month_data["date"].min()
+                first_weekday = first_day.dayofweek
+
+                # Build calendar grid (6 weeks max)
+                for week in range(6):
+                    week_row = [None] * 7
+                    week_text = [""] * 7
+                    week_hover = [""] * 7
+
+                    for day_idx in range(7):
+                        day_of_month = week * 7 + day_idx - first_weekday + 1
+
+                        if day_of_month > 0:
+                            day_data = month_data[month_data["day"] == day_of_month]
+                            if len(day_data) > 0:
+                                avg_kw = day_data["avg_kw"].values[0]
+                                week_row[day_idx] = avg_kw
+                                week_text[day_idx] = str(day_of_month)
+                                week_hover[day_idx] = f"Day {day_of_month}: {avg_kw:.1f} kW"
+
+                    z_data.append(week_row)
+                    text_data.append(week_text)
+                    hover_data.append(week_hover)
+
+                # Add heatmap for this month
+                fig_calendar.add_trace(
+                    go.Heatmap(
+                        z=z_data,
+                        text=text_data,
+                        hovertext=hover_data,
+                        hoverinfo="text",
+                        colorscale="Blues",
+                        showscale=(month == 1 and year == sorted(daily_avg["year"].unique())[0]),
+                        colorbar={"title": "Avg kW", "x": 1.02},
+                        name=f"{year}-{month:02d}",
+                    )
+                )
+
+        # Layout
+        fig_calendar.update_layout(
+            height=400,
+            xaxis={
+                "title": "Day of Week",
+                "ticktext": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+                "tickvals": list(range(7)),
+            },
+            yaxis={"title": "Week of Month", "autorange": "reversed"},
+        )
+
+        st.plotly_chart(fig_calendar, use_container_width=True)
+
+        # Add selector for month/year if needed
+        with st.expander("ℹ️ How to Read This"):
+            st.markdown("""
+            - **Darker blue** = Higher average energy consumption
+            - **Lighter blue** = Lower average energy consumption
+            - **White/blank** = No data for that day
+            - Each cell shows the day number and average kW on hover
+            - Useful for spotting weekly patterns, holidays, or unusual days
+            """)
+
     else:
         st.info("Total kW data not available.")
 
