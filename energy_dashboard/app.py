@@ -1659,35 +1659,48 @@ with tab3:
             "Late Night (22:00-24:00)",
         ]
 
-        period_stats = (
-            df_profile.groupby("time_period")["Total kW"].agg(["mean", "max"]).reindex(period_order).reset_index()
+        # Group by time period and day of week
+        period_day_stats = df_profile.groupby(["time_period", "day_name"])["Total kW"].mean().reset_index()
+
+        # Define day order for proper sorting
+        day_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        period_day_stats["day_name"] = pd.Categorical(
+            period_day_stats["day_name"], categories=day_order, ordered=True
         )
+        period_day_stats = period_day_stats.sort_values(["time_period", "day_name"])
+
+        # Color palette for days of week
+        day_colors = {
+            "Monday": "#3B82F6",  # Blue
+            "Tuesday": "#8B5CF6",  # Purple
+            "Wednesday": "#EC4899",  # Pink
+            "Thursday": "#F59E0B",  # Amber
+            "Friday": "#10B981",  # Green
+            "Saturday": "#EF4444",  # Red
+            "Sunday": "#6366F1",  # Indigo
+        }
 
         fig_periods = go.Figure()
 
-        fig_periods.add_trace(
-            go.Bar(
-                x=period_stats["time_period"],
-                y=period_stats["mean"],
-                name="Average",
-                marker_color="#3B82F6",
-            )
-        )
+        # Add a bar for each day of week
+        for day in day_order:
+            day_data = period_day_stats[period_day_stats["day_name"] == day]
+            day_data = day_data.set_index("time_period").reindex(period_order).reset_index()
 
-        fig_periods.add_trace(
-            go.Scatter(
-                x=period_stats["time_period"],
-                y=period_stats["max"],
-                name="Peak",
-                mode="markers",
-                marker={"size": 12, "color": "#EF4444", "symbol": "diamond"},
+            fig_periods.add_trace(
+                go.Bar(
+                    x=day_data["time_period"],
+                    y=day_data["Total kW"],
+                    name=day,
+                    marker_color=day_colors[day],
+                )
             )
-        )
 
         fig_periods.update_layout(
             xaxis={"title": "Time Period", "tickangle": -45},
             yaxis={"title": "Power (kW)"},
-            height=450,
+            height=500,
+            barmode="group",
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
 
