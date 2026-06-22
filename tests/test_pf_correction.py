@@ -4,7 +4,12 @@ Unit tests for power factor correction calculation functions.
 
 import pytest
 
-from utils.calculations import calculate_capacitor_kvar_required, calculate_kva_reduction
+from utils.calculations import (
+    calculate_capacitor_kvar_required,
+    calculate_kva_reduction,
+    calculate_monthly_capacity_savings,
+)
+from utils.tariffs import INDUSTRIAL_LEU_TARIFF
 
 
 def test_calculate_capacitor_kvar_required_known_value():
@@ -90,3 +95,37 @@ def test_calculate_kva_reduction_invalid_pf():
     """Test with invalid PF values"""
     assert calculate_kva_reduction(300, 1.5, 0.95) is None
     assert calculate_kva_reduction(300, 0.7, 0) is None
+
+
+def test_calculate_monthly_capacity_savings_known_value():
+    """Test with known kVA values and Industrial LEU tariff"""
+    # 300kW: 428.57 kVA @ 0.7 PF → 315.79 kVA @ 0.95 PF
+    # Reduction: 112.78 kVA × €2.8948 = €326.48/month
+    result = calculate_monthly_capacity_savings(428.57, 315.79, INDUSTRIAL_LEU_TARIFF)
+    assert result == pytest.approx(326.48, rel=1e-2)
+
+
+def test_calculate_monthly_capacity_savings_no_reduction():
+    """Test when kVA before equals kVA after (no savings)"""
+    result = calculate_monthly_capacity_savings(300, 300, INDUSTRIAL_LEU_TARIFF)
+    assert result == 0.0
+
+
+def test_calculate_monthly_capacity_savings_negative_kva():
+    """Test with negative kVA (invalid)"""
+    result = calculate_monthly_capacity_savings(-100, 200, INDUSTRIAL_LEU_TARIFF)
+    assert result is None
+
+
+def test_calculate_monthly_capacity_savings_kva_increase():
+    """Test when kVA_after > kVA_before (would be negative savings)"""
+    # This is technically valid - shows cost increase from PF degradation
+    result = calculate_monthly_capacity_savings(300, 400, INDUSTRIAL_LEU_TARIFF)
+    assert result == pytest.approx(-289.48, rel=1e-2)
+
+
+def test_calculate_monthly_capacity_savings_missing_tariff_field():
+    """Test with invalid tariff structure"""
+    invalid_tariff = {"name": "Test"}  # Missing duos_capacity_charge_per_kva
+    result = calculate_monthly_capacity_savings(428, 315, invalid_tariff)
+    assert result is None

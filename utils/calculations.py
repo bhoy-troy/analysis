@@ -713,3 +713,40 @@ def calculate_kva_reduction(kw: float, pf_current: float, pf_target: float) -> f
     kva_after = kw / pf_target
 
     return kva_before - kva_after
+
+
+def calculate_monthly_capacity_savings(kva_before: float, kva_after: float, tariff: dict) -> float | None:
+    """
+    Calculate monthly € savings from reduced kVA capacity charges.
+
+    Uses tariff structure from utils/tariffs.py:
+        - DUoS capacity charge (€/kVA/month)
+
+    Args:
+        kva_before: Apparent power before correction (kVA)
+        kva_after: Apparent power after correction (kVA)
+        tariff: Tariff dict (e.g., INDUSTRIAL_LEU_TARIFF)
+
+    Returns:
+        Monthly savings in euros, or None if invalid
+
+    Example:
+        >>> from utils.tariffs import INDUSTRIAL_LEU_TARIFF
+        >>> calculate_monthly_capacity_savings(428, 315, INDUSTRIAL_LEU_TARIFF)
+        327.11  # Save €327/month
+    """
+    # Validate inputs
+    if kva_before < 0 or kva_after < 0:
+        return None
+
+    # Check for required tariff field
+    if "duos_capacity_charge_per_kva" not in tariff:
+        return None
+
+    # Calculate kVA reduction
+    kva_reduction = kva_before - kva_after
+
+    # Calculate monthly savings
+    monthly_savings = kva_reduction * tariff["duos_capacity_charge_per_kva"]
+
+    return monthly_savings
