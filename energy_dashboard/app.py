@@ -3345,3 +3345,170 @@ with tab6:
         - Meter read timing differences
         - Data sampling rates
         """)
+
+    # Bill Comparison Diagnostic
+    st.markdown("---")
+    st.markdown("### 🔍 Bill Comparison Diagnostic")
+    st.markdown("Compare your dashboard data with your Energia bill to identify discrepancies.")
+
+    with st.expander("📋 Enter Bill Details for Comparison"):
+        col1, col2 = st.columns(2)
+
+        with col1:
+            bill_day_units = st.number_input(
+                "Bill Day Units (kWh)",
+                min_value=0.0,
+                value=35500.25,
+                help="From 'Day Units 08:00-23:00' on your bill"
+            )
+            bill_night_units = st.number_input(
+                "Bill Night Units (kWh)",
+                min_value=0.0,
+                value=4867.43,
+                help="From 'Night Units 23:00-08:00' on your bill"
+            )
+            bill_total_units = st.number_input(
+                "Bill Total Units (kWh)",
+                min_value=0.0,
+                value=40367.68,
+                help="Total from your bill"
+            )
+
+        with col2:
+            bill_avg_pf = st.number_input(
+                "Bill Average PF",
+                min_value=0.0,
+                max_value=1.0,
+                value=0.98,
+                format="%.2f",
+                help="Average Power Factor from bill"
+            )
+            bill_max_kva = st.number_input(
+                "Bill 15-min Max kVA",
+                min_value=0.0,
+                value=274.0,
+                help="15 min kVA Maximum Demand from bill"
+            )
+
+        if st.button("Compare with Dashboard Data"):
+            # Get dashboard values
+            dash_day_total = daily_summary["Day"].sum()
+            dash_night_total = daily_summary["Night"].sum()
+            dash_total = daily_summary["Total"].sum()
+            dash_avg_pf = df["Average PF"].mean() if "Average PF" in df.columns else 0.0
+            dash_max_kva = df["Total kVA"].max() if "Total kVA" in df.columns else 0.0
+
+            # Calculate differences
+            day_diff = dash_day_total - bill_day_units
+            night_diff = dash_night_total - bill_night_units
+            total_diff = dash_total - bill_total_units
+            pf_diff = dash_avg_pf - bill_avg_pf
+            kva_diff = dash_max_kva - bill_max_kva
+
+            # Calculate percentage differences
+            day_diff_pct = (day_diff / bill_day_units * 100) if bill_day_units > 0 else 0
+            night_diff_pct = (night_diff / bill_night_units * 100) if bill_night_units > 0 else 0
+            total_diff_pct = (total_diff / bill_total_units * 100) if bill_total_units > 0 else 0
+            pf_diff_pct = (pf_diff / bill_avg_pf * 100) if bill_avg_pf > 0 else 0
+            kva_diff_pct = (kva_diff / bill_max_kva * 100) if bill_max_kva > 0 else 0
+
+            st.markdown("### Comparison Results")
+
+            # Create comparison table
+            comparison_df = pd.DataFrame({
+                "Metric": [
+                    "Day Units (kWh)",
+                    "Night Units (kWh)",
+                    "Total Units (kWh)",
+                    "Avg Power Factor",
+                    "Max kVA Demand"
+                ],
+                "Bill": [
+                    f"{bill_day_units:,.2f}",
+                    f"{bill_night_units:,.2f}",
+                    f"{bill_total_units:,.2f}",
+                    f"{bill_avg_pf:.3f}",
+                    f"{bill_max_kva:.1f}"
+                ],
+                "Dashboard": [
+                    f"{dash_day_total:,.2f}",
+                    f"{dash_night_total:,.2f}",
+                    f"{dash_total:,.2f}",
+                    f"{dash_avg_pf:.3f}",
+                    f"{dash_max_kva:.1f}"
+                ],
+                "Difference": [
+                    f"{day_diff:+,.2f}",
+                    f"{night_diff:+,.2f}",
+                    f"{total_diff:+,.2f}",
+                    f"{pf_diff:+.3f}",
+                    f"{kva_diff:+.1f}"
+                ],
+                "Diff %": [
+                    f"{day_diff_pct:+.2f}%",
+                    f"{night_diff_pct:+.2f}%",
+                    f"{total_diff_pct:+.2f}%",
+                    f"{pf_diff_pct:+.2f}%",
+                    f"{kva_diff_pct:+.2f}%"
+                ]
+            })
+
+            st.dataframe(comparison_df, hide_index=True, use_container_width=True)
+
+            # Provide analysis
+            st.markdown("### 📊 Analysis")
+
+            if abs(total_diff_pct) < 2:
+                st.success(f"✅ Total units within 2% ({total_diff_pct:+.2f}%) - Good match!")
+            elif abs(total_diff_pct) < 5:
+                st.warning(f"⚠️ Total units differ by {total_diff_pct:+.2f}% - Moderate difference")
+            else:
+                st.error(f"❌ Total units differ by {total_diff_pct:+.2f}% - Significant discrepancy")
+
+            # Possible reasons
+            reasons = []
+
+            if abs(total_diff_pct) > 2:
+                reasons.append("**Different meters**: Dashboard uses Rayleigh RIF-400 Modbus meter, bill uses Energia's official meter")
+
+            if abs(day_diff_pct) > 5 or abs(night_diff_pct) > 5:
+                reasons.append("**Day/Night classification**: Timing differences in how periods are classified")
+
+            if dash_total < bill_total_units * 0.95:
+                reasons.append("**Missing data**: Dashboard may have gaps in 15-minute readings")
+
+            if dash_total > bill_total_units * 1.05:
+                reasons.append("**Data duplication**: Check for duplicate timestamps in DynamoDB")
+
+            if abs(pf_diff_pct) > 2:
+                reasons.append("**Different PF calculation**: Dashboard averages instantaneous PF, bill may use energy-weighted average")
+
+            if abs(kva_diff_pct) > 5:
+                reasons.append("**Different max demand timing**: Dashboard 15-min samples may not align with Energia's measurement times")
+
+            if reasons:
+                st.markdown("#### Possible Reasons for Differences:")
+                for reason in reasons:
+                    st.markdown(f"- {reason}")
+
+            # Data quality check
+            st.markdown("#### Data Quality Indicators:")
+
+            # Check for data gaps
+            time_diff = df["timestamp"].diff()
+            expected_interval = pd.Timedelta(minutes=15)
+            gaps = time_diff[time_diff > expected_interval * 1.5]
+
+            col1, col2, col3 = st.columns(3)
+
+            with col1:
+                st.metric("Total Readings", f"{len(df):,}")
+            with col2:
+                expected_readings = (end_date - start_date).days * 24 * 4  # 15-min intervals
+                coverage_pct = (len(df) / expected_readings * 100) if expected_readings > 0 else 0
+                st.metric("Data Coverage", f"{coverage_pct:.1f}%")
+            with col3:
+                st.metric("Data Gaps Found", f"{len(gaps)}")
+
+            if len(gaps) > 0:
+                st.warning(f"⚠️ Found {len(gaps)} gaps in data longer than 15 minutes. This may explain differences.")
