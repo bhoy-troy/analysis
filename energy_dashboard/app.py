@@ -743,13 +743,14 @@ st.markdown("---")
 logger.info("Dashboard fully loaded and ready for user interaction")
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────
-tab1, tab2, tab3, tab4, tab5 = st.tabs(
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
     [
         "📊 Energy Overview",
         "⚡ Load Patterns",
         "📈 Efficiency & Power Quality",
         "💰 Cost Optimization",
         "🔧 Settings & Data",
+        "📋 Meter Reads",
     ]
 )
 
@@ -1452,7 +1453,9 @@ with tab1:
             # Previous month (30 days before today)
             prev_month_start = today - timedelta(days=36)  # 30 days + 7 days
             prev_month_end = today - timedelta(days=7)
-            prev_month_data = df_periods[(df_periods["date"] >= prev_month_start) & (df_periods["date"] <= prev_month_end)]
+            prev_month_data = df_periods[
+                (df_periods["date"] >= prev_month_start) & (df_periods["date"] <= prev_month_end)
+            ]
 
             def calculate_period_metrics(period_data, period_name, period_days):
                 """Calculate comprehensive metrics for a time period."""
@@ -1466,7 +1469,9 @@ with tab1:
                     "Avg Daily kWh": period_data["kWh"].sum() / period_days if period_days > 0 else 0,
                     "Peak Demand (kW)": period_data["Total kW"].max(),
                     "Avg Load (kW)": period_data["Total kW"].mean(),
-                    "Avg Power Factor": period_data["Average PF"].mean() if "Average PF" in period_data.columns else None,
+                    "Avg Power Factor": (
+                        period_data["Average PF"].mean() if "Average PF" in period_data.columns else None
+                    ),
                     "Day kWh": period_data[period_data["is_day"]]["kWh"].sum(),
                     "Night kWh": period_data[~period_data["is_day"]]["kWh"].sum(),
                 }
@@ -1685,7 +1690,9 @@ with tab1:
 
                 fig_comparison.add_trace(go.Bar(name="Day (08:00-23:00)", x=periods, y=day_kwh, marker_color="#3B82F6"))
 
-                fig_comparison.add_trace(go.Bar(name="Night (23:00-08:00)", x=periods, y=night_kwh, marker_color="#1E40AF"))
+                fig_comparison.add_trace(
+                    go.Bar(name="Night (23:00-08:00)", x=periods, y=night_kwh, marker_color="#1E40AF")
+                )
 
                 fig_comparison.update_layout(
                     barmode="stack",
@@ -2206,9 +2213,7 @@ with tab2:
 
         # Define day order for proper sorting
         day_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        period_day_stats["day_name"] = pd.Categorical(
-            period_day_stats["day_name"], categories=day_order, ordered=True
-        )
+        period_day_stats["day_name"] = pd.Categorical(period_day_stats["day_name"], categories=day_order, ordered=True)
         period_day_stats = period_day_stats.sort_values(["time_period", "day_name"])
 
         # Color palette for days of week
@@ -2911,7 +2916,9 @@ Efficiency Score = ({pf:.4f} × 60) + ({ratio:.4f} × 40)
                         st.info("📊 Anomalies primarily on weekdays - may indicate operational issues")
 
                 # Export
-                csv = df_anomaly[df_anomaly["is_anomaly"]][["timestamp", "Total kW", "anomaly_score"]].to_csv(index=False)
+                csv = df_anomaly[df_anomaly["is_anomaly"]][["timestamp", "Total kW", "anomaly_score"]].to_csv(
+                    index=False
+                )
                 st.download_button(
                     "📥 Download Anomalies CSV",
                     data=csv,
@@ -2961,7 +2968,9 @@ with tab4:
         if current_pf < pf_target:
             pf_gap = pf_target - current_pf
             col3.metric("Gap to Target", f"{pf_gap:.3f}", delta="Needs improvement", delta_color="inverse")
-            st.warning(f"⚠️ Your average power factor ({current_pf:.3f}) is below the target ({pf_target}). Consider power factor correction.")
+            st.warning(
+                f"⚠️ Your average power factor ({current_pf:.3f}) is below the target ({pf_target}). Consider power factor correction."
+            )
         else:
             col3.metric("Status", "✅ On Target", delta="Good", delta_color="normal")
             st.success("✅ Your power factor meets the target. Continue monitoring to maintain performance.")
@@ -3146,3 +3155,193 @@ with tab5:
         st.markdown("**Pivoted Data Columns:**")
         for col in df.columns:
             st.markdown(f"- `{col}`")
+
+# ── Tab 6: Meter Reads ───────────────────────────────────────────────────────
+with tab6:
+    st.header("📋 Meter Reads - Bill Reconciliation")
+    st.markdown("Daily consumption breakdown matching your Energia bill format")
+
+    # Calculate daily consumption split by day/night periods
+    # Day period: 08:00 - 23:00 (15 hours)
+    # Night period: 23:00 - 08:00 (9 hours)
+
+    df_meter = df.copy()
+    df_meter["date"] = df_meter["timestamp"].dt.date
+    df_meter["hour"] = df_meter["timestamp"].dt.hour
+
+    # Classify as day or night
+    # Day: 8-22 (hours 8 through 22, which is 08:00-23:00)
+    # Night: 23-7 (hours 23 through 7, which is 23:00-08:00)
+    df_meter["period"] = df_meter["hour"].apply(lambda h: "Day" if 8 <= h < 23 else "Night")
+
+    # Calculate kWh for each 15-min reading (kW / 4)
+    df_meter["kWh"] = df_meter["Total kW"] / 4
+
+    # Group by date and period
+    daily_summary = df_meter.groupby(["date", "period"])["kWh"].sum().unstack(fill_value=0)
+
+    # Ensure both columns exist
+    if "Day" not in daily_summary.columns:
+        daily_summary["Day"] = 0
+    if "Night" not in daily_summary.columns:
+        daily_summary["Night"] = 0
+
+    # Calculate totals
+    daily_summary["Total"] = daily_summary["Day"] + daily_summary["Night"]
+
+    # Reset index and format
+    daily_summary = daily_summary.reset_index()
+    daily_summary["Date"] = pd.to_datetime(daily_summary["date"])
+    daily_summary["Day_Num"] = daily_summary["Date"].dt.day
+
+    # Display date range
+    meter_start_date = daily_summary["Date"].min()
+    meter_end_date = daily_summary["Date"].max()
+
+    st.markdown(
+        f"### Meter Readings Apply From {meter_start_date.strftime('%Y-%m-%d')} to {meter_end_date.strftime('%Y-%m-%d')}"
+    )
+
+    # Create display table
+    display_df = pd.DataFrame(
+        {
+            "Date": [f"Day {d}" for d in daily_summary["Day_Num"]],
+            "Day Units\n08:00 - 23:00": daily_summary["Day"].round(2),
+            "Night Units\n23:00 - 08:00": daily_summary["Night"].round(2),
+            "Total Units": daily_summary["Total"].round(2),
+        }
+    )
+
+    # Add totals row
+    totals_row = pd.DataFrame(
+        {
+            "Date": ["Totals"],
+            "Day Units\n08:00 - 23:00": [daily_summary["Day"].sum()],
+            "Night Units\n23:00 - 08:00": [daily_summary["Night"].sum()],
+            "Total Units": [daily_summary["Total"].sum()],
+        }
+    )
+
+    display_df = pd.concat([display_df, totals_row], ignore_index=True)
+
+    # Display table
+    st.dataframe(
+        display_df,
+        hide_index=True,
+        use_container_width=True,
+        height=600,
+    )
+
+    # Calculate and display footer metrics
+    st.markdown("---")
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        total_kwh = daily_summary["Total"].sum()
+        st.metric("Total billed units for this period", f"{total_kwh:,.2f} kWh")
+
+    with col2:
+        avg_pf = df["Average PF"].mean() if "Average PF" in df.columns else 0.0
+        st.metric("Average Power Factor", f"{avg_pf:.2f}")
+
+    with col3:
+        # Calculate 15-min kVA maximum demand
+        if "Total kVA" in df.columns:
+            max_kva = df["Total kVA"].max()
+            st.metric("15 min kVA Maximum Demand", f"{max_kva:.0f} kVA")
+        else:
+            # Estimate from kW and PF
+            max_kw = df["Total kW"].max()
+            est_max_kva = max_kw / avg_pf if avg_pf > 0 else 0
+            st.metric("15 min kVA Maximum Demand", f"{est_max_kva:.0f} kVA (est)")
+
+    # Visualization
+    st.markdown("---")
+    st.markdown("### Daily Consumption - Day vs Night")
+
+    fig_day_night = go.Figure()
+
+    fig_day_night.add_trace(
+        go.Bar(
+            x=daily_summary["Date"],
+            y=daily_summary["Night"],
+            name="Night (23:00-08:00)",
+            marker_color="#1E3A8A",  # Dark blue
+        )
+    )
+
+    fig_day_night.add_trace(
+        go.Bar(
+            x=daily_summary["Date"],
+            y=daily_summary["Day"],
+            name="Day (08:00-23:00)",
+            marker_color="#3B82F6",  # Light blue
+        )
+    )
+
+    fig_day_night.update_layout(
+        barmode="stack",
+        xaxis={"title": "Date"},
+        yaxis={"title": "Energy (kWh)"},
+        height=400,
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
+    )
+
+    st.plotly_chart(fig_day_night, use_container_width=True)
+
+    # Day/Night split metrics
+    st.markdown("### Day/Night Split Analysis")
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    day_total = daily_summary["Day"].sum()
+    night_total = daily_summary["Night"].sum()
+    total = day_total + night_total
+
+    with col1:
+        st.metric("Day Units", f"{day_total:,.2f} kWh")
+    with col2:
+        day_pct = (day_total / total * 100) if total > 0 else 0
+        st.metric("Day %", f"{day_pct:.1f}%")
+    with col3:
+        st.metric("Night Units", f"{night_total:,.2f} kWh")
+    with col4:
+        night_pct = (night_total / total * 100) if total > 0 else 0
+        st.metric("Night %", f"{night_pct:.1f}%")
+
+    # Download button for meter reads
+    csv_data = display_df.to_csv(index=False)
+    st.download_button(
+        label="📥 Download Meter Reads CSV",
+        data=csv_data,
+        file_name=f"meter_reads_{meter_start_date.strftime('%Y%m%d')}_{meter_end_date.strftime('%Y%m%d')}.csv",
+        mime="text/csv",
+    )
+
+    with st.expander("ℹ️ Understanding Meter Reads"):
+        st.markdown("""
+        **What This Shows:**
+
+        This section replicates the "DETAILS OF METER READS" from your Energia bill.
+
+        **Day Units (08:00 - 23:00):**
+        - Peak and standard rate periods
+        - Typically higher consumption during business hours
+        - Usually charged at higher rates
+
+        **Night Units (23:00 - 08:00):**
+        - Night saver / off-peak period
+        - Lower consumption overnight
+        - Usually charged at lower rates
+
+        **Bill Reconciliation:**
+        - Compare totals with your Energia bill
+        - Verify Average Power Factor matches
+        - Check 15-min kVA Maximum Demand
+        - Identify any discrepancies
+
+        **Note:** Minor differences may occur due to:
+        - Rounding in 15-minute interval calculations
+        - Meter read timing differences
+        - Data sampling rates
+        """)
