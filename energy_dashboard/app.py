@@ -1601,27 +1601,28 @@ with tab3:
         st.markdown("### 📅 Load by Day of Week")
 
         day_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        daily_avg = df_profile.groupby("day_name")["Total kW"].agg(["mean", "max"]).reindex(day_order).reset_index()
 
         fig_daily = go.Figure()
 
-        fig_daily.add_trace(
-            go.Bar(
-                x=daily_avg["day_name"],
-                y=daily_avg["mean"],
-                name="Average Load",
-                marker_color=[
-                    "#3B82F6" if day not in ["Saturday", "Sunday"] else "#10B981" for day in daily_avg["day_name"]
-                ],
-                text=daily_avg["mean"].round(1),
-                textposition="outside",
+        # Add box plot for each day of week
+        for day in day_order:
+            day_data = df_profile[df_profile["day_name"] == day]["Total kW"]
+            is_weekend = day in ["Saturday", "Sunday"]
+
+            fig_daily.add_trace(
+                go.Box(
+                    y=day_data,
+                    name=day,
+                    marker_color="#10B981" if is_weekend else "#3B82F6",
+                    boxmean="sd",  # Show mean and standard deviation
+                )
             )
-        )
 
         fig_daily.update_layout(
             xaxis={"title": "Day of Week"},
-            yaxis={"title": "Average Power (kW)"},
-            height=400,
+            yaxis={"title": "Power (kW)"},
+            height=450,
+            showlegend=False,
         )
 
         st.plotly_chart(fig_daily, width="stretch")
