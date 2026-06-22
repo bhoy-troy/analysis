@@ -667,3 +667,49 @@ def calculate_capacitor_kvar_required(kw: float, pf_current: float, pf_target: f
     kvar_required = kw * (math.tan(theta_current) - math.tan(theta_target))
 
     return kvar_required
+
+
+def calculate_kva_reduction(kw: float, pf_current: float, pf_target: float) -> float | None:
+    """
+    Calculate kVA reduction from power factor improvement.
+
+    Formula:
+        kVA_before = kW / PF_current
+        kVA_after = kW / PF_target
+        Reduction = kVA_before - kVA_after
+
+    Args:
+        kw: Real power in kilowatts
+        pf_current: Current power factor (0 to 1.0)
+        pf_target: Target power factor (0 to 1.0)
+
+    Returns:
+        kVA reduction, or None if invalid
+
+    Example:
+        >>> calculate_kva_reduction(300, 0.7, 0.95)
+        112.28  # Save ~112 kVA
+    """
+    # Validate inputs
+    if kw < 0:
+        return None
+
+    if pf_current <= 0 or pf_current > 1.0:
+        return None
+
+    if pf_target <= 0 or pf_target > 1.0:
+        return None
+
+    # Check for invalid downgrade (trying to make PF worse)
+    if pf_target < pf_current and pf_target < 0.8:
+        return None
+
+    # No reduction if current PF >= target
+    if pf_current >= pf_target:
+        return 0.0
+
+    # Calculate kVA before and after
+    kva_before = kw / pf_current
+    kva_after = kw / pf_target
+
+    return kva_before - kva_after

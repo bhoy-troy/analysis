@@ -4,7 +4,7 @@ Unit tests for power factor correction calculation functions.
 
 import pytest
 
-from utils.calculations import calculate_capacitor_kvar_required
+from utils.calculations import calculate_capacitor_kvar_required, calculate_kva_reduction
 
 
 def test_calculate_capacitor_kvar_required_known_value():
@@ -54,3 +54,39 @@ def test_calculate_capacitor_kvar_required_zero_kw():
     """Test with no load"""
     result = calculate_capacitor_kvar_required(0, 0.7, 0.95)
     assert result is None
+
+
+def test_calculate_kva_reduction_known_value():
+    """Test with known industrial example (300kW, 0.7→0.95 PF)"""
+    result = calculate_kva_reduction(300, 0.7, 0.95)
+    assert result == pytest.approx(112.28, rel=1e-2)
+
+
+def test_calculate_kva_reduction_no_reduction():
+    """Test when PF already at target (no reduction)"""
+    result = calculate_kva_reduction(300, 0.95, 0.95)
+    assert result == 0.0
+
+
+def test_calculate_kva_reduction_perfect_current_pf():
+    """Test with PF = 1.0 (already minimal kVA)"""
+    result = calculate_kva_reduction(300, 1.0, 0.95)
+    assert result == 0.0
+
+
+def test_calculate_kva_reduction_invalid_direction():
+    """Test that downgrading PF returns None (cannot reduce PF with capacitors)"""
+    result = calculate_kva_reduction(300, 0.95, 0.7)
+    assert result is None
+
+
+def test_calculate_kva_reduction_negative_kw():
+    """Test with negative kW (invalid)"""
+    result = calculate_kva_reduction(-100, 0.7, 0.95)
+    assert result is None
+
+
+def test_calculate_kva_reduction_invalid_pf():
+    """Test with invalid PF values"""
+    assert calculate_kva_reduction(300, 1.5, 0.95) is None
+    assert calculate_kva_reduction(300, 0.7, 0) is None
