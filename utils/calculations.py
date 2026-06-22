@@ -877,3 +877,111 @@ def calculate_optimal_pf_target(
         "annual_savings": best_savings,
         "savings_per_kvar": best_ratio,
     }
+
+
+def calculate_pf_correction_savings_df(
+    df: pd.DataFrame,
+    tariff: dict,
+    pf_target: float = 0.95,
+    kw_col: str = "Total kW",
+    pf_col: str = "Average PF",
+) -> pd.DataFrame:
+    """
+    Calculate PF correction savings for entire dataset.
+
+    Adds columns to DataFrame with correction analysis:
+        - kvar_required: Capacitor size needed (kVAr)
+        - kva_before: Current apparent power (kVA)
+        - kva_after: Apparent power after correction (kVA)
+        - kva_reduction: kVA saved
+        - monthly_savings_eur: Monthly € savings
+        - annual_savings_eur: Annual € savings
+
+    Args:
+        df: DataFrame with power readings
+        tariff: Tariff dict
+        pf_target: Target power factor (default 0.95)
+        kw_col: Column name for real power
+        pf_col: Column name for current power factor
+
+    Returns:
+        DataFrame with original data plus correction columns
+
+    Raises:
+        ValueError: If required columns missing
+
+    Example:
+        >>> from utils.tariffs import INDUSTRIAL_LEU_TARIFF
+        >>> df_with_savings = calculate_pf_correction_savings_df(
+        ...     df,
+        ...     INDUSTRIAL_LEU_TARIFF,
+        ...     pf_target=0.95
+        ... )
+        >>> total_annual = df_with_savings['annual_savings_eur'].mean()
+        >>> print(f"Average annual savings: €{total_annual:,.2f}")
+    """
+    # Check for required columns
+    required_cols = [kw_col, pf_col]
+    missing_cols = [col for col in required_cols if col not in df.columns]
+
+    if missing_cols:
+        raise ValueError(f"Missing required columns: {', '.join(missing_cols)}")
+
+    # Create a copy to avoid modifying original
+    result = df.copy()
+
+    # Calculate kVAr required
+    result["kvar_required"] = result.apply(
+        lambda row: (
+            calculate_capacitor_kvar_required(row[kw_col], row[pf_col], pf_target)
+            if pd.notna(row[kw_col]) and pd.notna(row[pf_col])
+            else None
+        ),
+        axis=1,
+    )
+
+    # Calculate kVA before correction
+    result["kva_before"] = result.apply(
+        lambda row: (
+            row[kw_col] / row[pf_col] if pd.notna(row[kw_col]) and pd.notna(row[pf_col]) and row[pf_col] > 0 else None
+        ),
+        axis=1,
+    )
+
+    # Calculate kVA after correction
+    # If kvar_required is 0 or None, no correction needed, so kVA stays the same
+    result["kva_after"] = result.apply(
+        lambda row: (
+            row["kva_before"]
+            if pd.notna(row["kvar_required"]) and row["kvar_required"] == 0
+            else (row[kw_col] / pf_target if pd.notna(row[kw_col]) else None)
+        ),
+        axis=1,
+    )
+
+    # Calculate kVA reduction
+    result["kva_reduction"] = result.apply(
+        lambda row: (
+            calculate_kva_reduction(row[kw_col], row[pf_col], pf_target)
+            if pd.notna(row[kw_col]) and pd.notna(row[pf_col])
+            else None
+        ),
+        axis=1,
+    )
+
+    # Calculate monthly savings
+    result["monthly_savings_eur"] = result.apply(
+        lambda row: (
+            calculate_monthly_capacity_savings(row["kva_before"], row["kva_after"], tariff)
+            if pd.notna(row["kva_before"]) and pd.notna(row["kva_after"])
+            else None
+        ),
+        axis=1,
+    )
+
+    # Calculate annual savings
+    result["annual_savings_eur"] = result.apply(
+        lambda row: row["monthly_savings_eur"] * 12 if pd.notna(row["monthly_savings_eur"]) else None, axis=1
+    )
+
+    return result

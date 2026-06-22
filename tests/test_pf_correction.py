@@ -2,6 +2,8 @@
 Unit tests for power factor correction calculation functions.
 """
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from utils.calculations import (
@@ -10,6 +12,7 @@ from utils.calculations import (
     calculate_kva_reduction,
     calculate_monthly_capacity_savings,
     calculate_optimal_pf_target,
+    calculate_pf_correction_savings_df,
 )
 from utils.tariffs import INDUSTRIAL_LEU_TARIFF
 
@@ -197,3 +200,81 @@ def test_calculate_optimal_pf_target_missing_tariff_field():
     invalid_tariff = {"name": "Test"}
     result = calculate_optimal_pf_target(300, 0.7, invalid_tariff)
     assert result is None
+
+
+def test_calculate_pf_correction_savings_df_basic():
+    """Test DataFrame wrapper with basic data"""
+    df = pd.DataFrame({"Total kW": [300, 400, 500], "Average PF": [0.7, 0.75, 0.8]})
+
+    result = calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95)
+
+    # Check new columns exist
+    assert "kvar_required" in result.columns
+    assert "kva_before" in result.columns
+    assert "kva_after" in result.columns
+    assert "kva_reduction" in result.columns
+    assert "monthly_savings_eur" in result.columns
+    assert "annual_savings_eur" in result.columns
+
+    # Check original columns preserved
+    assert "Total kW" in result.columns
+    assert "Average PF" in result.columns
+
+    # Check values are reasonable
+    assert (result["kvar_required"] >= 0).all()
+    assert (result["kva_reduction"] >= 0).all()
+    assert (result["annual_savings_eur"] >= 0).all()
+
+
+def test_calculate_pf_correction_savings_df_missing_columns():
+    """Test with missing required columns"""
+    df = pd.DataFrame({"Total kW": [300]})  # Missing Average PF
+
+    with pytest.raises(ValueError, match="required columns"):
+        calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF)
+
+
+def test_calculate_pf_correction_savings_df_custom_columns():
+    """Test with custom column names"""
+    df = pd.DataFrame({"kW": [300], "PF": [0.7]})
+
+    result = calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95, kw_col="kW", pf_col="PF")
+
+    assert "kvar_required" in result.columns
+    assert result["kvar_required"].iloc[0] == pytest.approx(207.46, rel=1e-2)
+
+
+def test_calculate_pf_correction_savings_df_with_nan():
+    """Test DataFrame with NaN values"""
+    df = pd.DataFrame({"Total kW": [300, np.nan, 500], "Average PF": [0.7, 0.75, np.nan]})
+
+    result = calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95)
+
+    # Rows with NaN should have NaN results
+    assert pd.isna(result.iloc[1]["kvar_required"])
+    assert pd.isna(result.iloc[2]["kvar_required"])
+
+    # First row should have valid results
+    assert result.iloc[0]["kvar_required"] == pytest.approx(207.46, rel=1e-2)
+
+
+def test_calculate_pf_correction_savings_df_empty():
+    """Test with empty DataFrame"""
+    df = pd.DataFrame(columns=["Total kW", "Average PF"])
+
+    result = calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95)
+
+    # Should return empty DataFrame with new columns
+    assert len(result) == 0
+    assert "kvar_required" in result.columns
+
+
+def test_calculate_pf_correction_savings_df_already_good_pf():
+    """Test with PF already at or above target"""
+    df = pd.DataFrame({"Total kW": [300, 400], "Average PF": [0.96, 0.98]})
+
+    result = calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95)
+
+    # Should have zero kVAr and savings
+    assert (result["kvar_required"] == 0).all()
+    assert (result["annual_savings_eur"] == 0).all()
