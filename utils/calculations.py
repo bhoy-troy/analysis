@@ -2,10 +2,11 @@
 Analysis and calculation functions for temperature data.
 """
 
+import logging
 import math
 
 import pandas as pd
-import logging
+
 logger = logging.getLogger(__name__)
 
 
@@ -604,12 +605,65 @@ def verify_power_readings_df(
     # Determine validity
     tolerance_pct = tolerance * 100
 
-    result["kva_valid"] = result["kva_deviation_pct"].apply(
-        lambda x: x <= tolerance_pct if x is not None else False
-    )
+    result["kva_valid"] = result["kva_deviation_pct"].apply(lambda x: x <= tolerance_pct if x is not None else False)
 
     result["pf_valid"] = result["pf_deviation_pct"].apply(lambda x: x <= tolerance_pct if x is not None else False)
 
     result["is_valid"] = result["kva_valid"] & result["pf_valid"]
 
     return result
+
+
+# ─── Power Factor Correction Calculations ─────────────────────────────────────
+
+
+def calculate_capacitor_kvar_required(kw: float, pf_current: float, pf_target: float) -> float | None:
+    """
+    Calculate capacitor bank size needed to improve power factor.
+
+    Formula: kVAr = kW × (tan(θ_current) - tan(θ_target))
+    where θ = arccos(PF)
+
+    Args:
+        kw: Real power in kilowatts
+        pf_current: Current power factor (0 to 1.0)
+        pf_target: Target power factor (0 to 1.0)
+
+    Returns:
+        Required capacitor size in kVAr, or None if invalid
+
+    Example:
+        >>> calculate_capacitor_kvar_required(300, 0.7, 0.95)
+        207.46  # Need ~207 kVAr capacitor
+    """
+    # Validate inputs
+    if kw < 0:
+        return None
+
+    if pf_current <= 0 or pf_current > 1.0:
+        return None
+
+    if pf_target <= 0 or pf_target > 1.0:
+        return None
+
+    # Check correction direction (cannot reduce PF with capacitors)
+    # If target is significantly lower than current, user is trying to downgrade
+    if pf_target < pf_current and pf_target < 0.8:
+        return None
+
+    # No correction needed if current PF >= target
+    if pf_current >= pf_target:
+        return 0.0
+
+    # Special case: kW = 0 (no load)
+    if kw == 0:
+        return None
+
+    # Calculate power angles in radians
+    theta_current = math.acos(pf_current)
+    theta_target = math.acos(pf_target)
+
+    # Calculate required kVAr
+    kvar_required = kw * (math.tan(theta_current) - math.tan(theta_target))
+
+    return kvar_required
