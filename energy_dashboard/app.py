@@ -743,16 +743,13 @@ st.markdown("---")
 logger.info("Dashboard fully loaded and ready for user interaction")
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────
-tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs(
+tab1, tab2, tab3, tab4, tab5 = st.tabs(
     [
-        "Energy Overview",
-        "Peak Demand",
-        "Load Analysis",
-        "Efficiency Score",
-        "Load Forecasting",
-        "Anomaly Detection",
-        "Period Comparison",
-        "Raw Data",
+        "📊 Energy Overview",
+        "⚡ Load Patterns",
+        "📈 Efficiency & Power Quality",
+        "💰 Cost Optimization",
+        "🔧 Settings & Data",
     ]
 )
 
@@ -1374,9 +1371,513 @@ with tab1:
     else:
         st.info("Need at least 7 days of data for week-over-week comparison")
 
-# ── Tab 2: Peak Demand ────────────────────────────────────────────────────────
+    # Period Comparison (moved from tab7)
+    st.markdown("---")
+    with st.expander("📊 Period Comparison Analysis", expanded=False):
+        if "Total kW" in df.columns and len(df) >= 7:
+            st.markdown("""
+            Compare energy consumption, demand, and costs across different time periods.
+            This helps identify trends and seasonal patterns in energy usage.
+            """)
+
+            # Prepare data with time calculations
+            df_periods = df.copy()
+            df_periods["date"] = df_periods["timestamp"].dt.date
+            df_periods["hour"] = df_periods["timestamp"].dt.hour
+
+            # Calculate energy (kWh)
+            df_periods["time_diff_hours"] = df_periods["timestamp"].diff().dt.total_seconds() / 3600
+            df_periods.loc[df_periods["time_diff_hours"] < 0, "time_diff_hours"] = 0
+            df_periods.loc[df_periods["time_diff_hours"] > 1, "time_diff_hours"] = 0
+            df_periods["kWh"] = df_periods["Total kW"] * df_periods["time_diff_hours"]
+
+            # Time-of-day categorization
+            df_periods["is_day"] = df_periods["hour"].isin(INDUSTRIAL_LEU_TARIFF["day_hours"])
+
+            # Define periods
+            today = df_periods["date"].max()
+
+            # Last 7 days
+            last_7_days_start = today - timedelta(days=6)
+            last_7_days_data = df_periods[df_periods["date"] >= last_7_days_start]
+
+            # Previous week (7 days before the last 7 days)
+            prev_week_end = last_7_days_start - timedelta(days=1)
+            prev_week_start = prev_week_end - timedelta(days=6)
+            prev_week_data = df_periods[(df_periods["date"] >= prev_week_start) & (df_periods["date"] <= prev_week_end)]
+
+            # Previous month (30 days before today)
+            prev_month_start = today - timedelta(days=36)  # 30 days + 7 days
+            prev_month_end = today - timedelta(days=7)
+            prev_month_data = df_periods[(df_periods["date"] >= prev_month_start) & (df_periods["date"] <= prev_month_end)]
+
+            def calculate_period_metrics(period_data, period_name, period_days):
+                """Calculate comprehensive metrics for a time period."""
+                if len(period_data) == 0:
+                    return None
+
+                metrics = {
+                    "Period": period_name,
+                    "Days": period_days,
+                    "Total kWh": period_data["kWh"].sum(),
+                    "Avg Daily kWh": period_data["kWh"].sum() / period_days if period_days > 0 else 0,
+                    "Peak Demand (kW)": period_data["Total kW"].max(),
+                    "Avg Load (kW)": period_data["Total kW"].mean(),
+                    "Avg Power Factor": period_data["Average PF"].mean() if "Average PF" in period_data.columns else None,
+                    "Day kWh": period_data[period_data["is_day"]]["kWh"].sum(),
+                    "Night kWh": period_data[~period_data["is_day"]]["kWh"].sum(),
+                }
+
+                # Calculate cost
+                total_kwh = metrics["Total kWh"]
+                day_kwh = metrics["Day kWh"]
+                night_kwh = metrics["Night kWh"]
+
+                if total_kwh > 0:
+                    # Energy charge
+                    energy_cost = total_kwh * INDUSTRIAL_LEU_TARIFF["energy_rate"]
+
+                    # DUoS charges (prorated)
+                    duos_standing = INDUSTRIAL_LEU_TARIFF["duos_standing_charge_monthly"] / 30 * period_days
+                    duos_capacity = (
+                        INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"]
+                        * INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]
+                        / 30
+                        * period_days
+                    )
+                    duos_energy = (
+                        day_kwh * INDUSTRIAL_LEU_TARIFF["duos_day_rate"]
+                        + night_kwh * INDUSTRIAL_LEU_TARIFF["duos_night_rate"]
+                    )
+
+                    # TUoS charges
+                    day_mwh = day_kwh / 1000
+                    night_mwh = night_kwh / 1000
+                    total_mwh = total_kwh / 1000
+
+                    demand_network = total_mwh * INDUSTRIAL_LEU_TARIFF["demand_network_capacity_per_mwh"]
+                    tuos_day = day_mwh * INDUSTRIAL_LEU_TARIFF["tuos_day_rate_per_mwh"]
+                    tuos_night = night_mwh * INDUSTRIAL_LEU_TARIFF["tuos_night_rate_per_mwh"]
+
+                    # Supplier capacity (prorated)
+                    supplier_capacity = INDUSTRIAL_LEU_TARIFF["supplier_capacity_charge_monthly"] / 30 * period_days
+
+                    # Market charges
+                    capacity_social = total_kwh * INDUSTRIAL_LEU_TARIFF["capacity_socialisation_charge"]
+                    imperfections = total_kwh * INDUSTRIAL_LEU_TARIFF["imperfections_charge"]
+                    market_op = total_kwh * INDUSTRIAL_LEU_TARIFF["market_operator_charge"]
+                    currency_adj = total_kwh * INDUSTRIAL_LEU_TARIFF["currency_adjustment_charge"]
+
+                    # Levies (prorated)
+                    pso_levy = INDUSTRIAL_LEU_TARIFF["pso_levy_monthly"] / 30 * period_days
+                    eeos = total_kwh * (INDUSTRIAL_LEU_TARIFF["eeos_charge"] + INDUSTRIAL_LEU_TARIFF["eeos_credit"])
+
+                    # Electricity tax
+                    elec_tax = total_kwh * INDUSTRIAL_LEU_TARIFF["electricity_tax"]
+
+                    # Subtotal before VAT
+                    subtotal = (
+                        energy_cost
+                        + duos_standing
+                        + duos_capacity
+                        + duos_energy
+                        + demand_network
+                        + tuos_day
+                        + tuos_night
+                        + supplier_capacity
+                        + capacity_social
+                        + imperfections
+                        + market_op
+                        + currency_adj
+                        + pso_levy
+                        + eeos
+                        + elec_tax
+                    )
+
+                    # VAT
+                    vat = subtotal * INDUSTRIAL_LEU_TARIFF["vat_rate"]
+                    total_cost = subtotal + vat
+
+                    metrics["Estimated Cost (€)"] = round(total_cost, 2)
+                    metrics["Cost per kWh (€)"] = round(total_cost / total_kwh, 4) if total_kwh > 0 else 0
+                    metrics["Avg Daily Cost (€)"] = round(total_cost / period_days, 2) if period_days > 0 else 0
+                else:
+                    metrics["Estimated Cost (€)"] = 0
+                    metrics["Cost per kWh (€)"] = 0
+                    metrics["Avg Daily Cost (€)"] = 0
+
+                return metrics
+
+            # Calculate metrics for each period
+            last_7_metrics = calculate_period_metrics(last_7_days_data, "Last 7 Days", 7)
+            prev_week_metrics = calculate_period_metrics(prev_week_data, "Previous Week", 7)
+            prev_month_metrics = calculate_period_metrics(
+                prev_month_data, "Previous Month", (prev_month_end - prev_month_start).days + 1
+            )
+
+            # Create comparison table
+            comparison_data = []
+            for metrics in [last_7_metrics, prev_week_metrics, prev_month_metrics]:
+                if metrics:
+                    comparison_data.append(metrics)
+
+            if comparison_data:
+                comparison_df = pd.DataFrame(comparison_data)
+
+                # Display key metrics comparison
+                st.markdown("#### 📈 Key Metrics Comparison")
+
+                col1, col2, col3 = st.columns(3)
+
+                with col1:
+                    st.metric(
+                        "Last 7 Days - Total kWh",
+                        f"{last_7_metrics['Total kWh']:,.1f}" if last_7_metrics else "N/A",
+                    )
+                    st.metric(
+                        "Estimated Cost",
+                        f"€{last_7_metrics['Estimated Cost (€)']:,.2f}" if last_7_metrics else "N/A",
+                    )
+
+                with col2:
+                    if prev_week_metrics and last_7_metrics:
+                        kwh_change = (
+                            (last_7_metrics["Total kWh"] - prev_week_metrics["Total kWh"])
+                            / prev_week_metrics["Total kWh"]
+                            * 100
+                            if prev_week_metrics["Total kWh"] > 0
+                            else 0
+                        )
+                        cost_change = (
+                            (last_7_metrics["Estimated Cost (€)"] - prev_week_metrics["Estimated Cost (€)"])
+                            / prev_week_metrics["Estimated Cost (€)"]
+                            * 100
+                            if prev_week_metrics["Estimated Cost (€)"] > 0
+                            else 0
+                        )
+
+                        st.metric(
+                            "vs Previous Week - kWh",
+                            f"{prev_week_metrics['Total kWh']:,.1f}",
+                            delta=f"{kwh_change:+.1f}%",
+                            delta_color="inverse",
+                        )
+                        st.metric(
+                            "vs Previous Week - Cost",
+                            f"€{prev_week_metrics['Estimated Cost (€)']:,.2f}",
+                            delta=f"{cost_change:+.1f}%",
+                            delta_color="inverse",
+                        )
+                    else:
+                        st.info("Previous week data not available")
+
+                with col3:
+                    if prev_month_metrics and last_7_metrics:
+                        # Normalize to daily average for fair comparison
+                        last_7_daily = last_7_metrics["Avg Daily kWh"]
+                        prev_month_daily = prev_month_metrics["Avg Daily kWh"]
+
+                        daily_kwh_change = (
+                            (last_7_daily - prev_month_daily) / prev_month_daily * 100 if prev_month_daily > 0 else 0
+                        )
+
+                        st.metric(
+                            "Previous Month - Avg Daily kWh",
+                            f"{prev_month_daily:,.1f}",
+                            delta=f"{daily_kwh_change:+.1f}%",
+                            delta_color="inverse",
+                        )
+                        st.metric(
+                            "Total Cost (Full Period)",
+                            f"€{prev_month_metrics['Estimated Cost (€)']:,.2f}",
+                        )
+                    else:
+                        st.info("Previous month data not available")
+
+                # Detailed comparison table
+                st.markdown("#### 📋 Detailed Comparison Table")
+
+                display_columns = [
+                    "Period",
+                    "Days",
+                    "Total kWh",
+                    "Avg Daily kWh",
+                    "Peak Demand (kW)",
+                    "Avg Load (kW)",
+                    "Avg Power Factor",
+                    "Estimated Cost (€)",
+                    "Avg Daily Cost (€)",
+                    "Cost per kWh (€)",
+                ]
+
+                st.dataframe(
+                    comparison_df[display_columns]
+                    .style.background_gradient(subset=["Total kWh"], cmap="YlGn")
+                    .background_gradient(subset=["Estimated Cost (€)"], cmap="YlOrRd")
+                    .format(
+                        {
+                            "Total kWh": "{:,.1f}",
+                            "Avg Daily kWh": "{:,.1f}",
+                            "Peak Demand (kW)": "{:.1f}",
+                            "Avg Load (kW)": "{:.1f}",
+                            "Avg Power Factor": "{:.3f}",
+                            "Estimated Cost (€)": "€{:,.2f}",
+                            "Avg Daily Cost (€)": "€{:.2f}",
+                            "Cost per kWh (€)": "€{:.4f}",
+                        }
+                    ),
+                    width="stretch",
+                    hide_index=True,
+                )
+
+                # Visualization - Energy consumption comparison
+                st.markdown("#### 📊 Energy Consumption Comparison")
+
+                fig_comparison = go.Figure()
+
+                periods = [m["Period"] for m in comparison_data]
+                total_kwh = [m["Total kWh"] for m in comparison_data]
+                day_kwh = [m["Day kWh"] for m in comparison_data]
+                night_kwh = [m["Night kWh"] for m in comparison_data]
+
+                fig_comparison.add_trace(go.Bar(name="Day (08:00-23:00)", x=periods, y=day_kwh, marker_color="#3B82F6"))
+
+                fig_comparison.add_trace(go.Bar(name="Night (23:00-08:00)", x=periods, y=night_kwh, marker_color="#1E40AF"))
+
+                fig_comparison.update_layout(
+                    barmode="stack",
+                    xaxis_title="Period",
+                    yaxis_title="Energy Consumption (kWh)",
+                    legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
+                    height=400,
+                )
+
+                st.plotly_chart(fig_comparison, width="stretch")
+
+                # Download comparison data
+                csv = comparison_df.to_csv(index=False).encode("utf-8")
+                st.download_button(
+                    "📥 Download Period Comparison CSV",
+                    data=csv,
+                    file_name=f"period_comparison_{datetime.now(UTC).strftime('%Y%m%d')}.csv",
+                    mime="text/csv",
+                )
+
+            else:
+                st.warning("Not enough data for period comparison analysis")
+
+        else:
+            st.info("Need at least 7 days of data for period comparison analysis")
+
+    # 7-Day Forecast (moved from tab5)
+    st.markdown("---")
+    with st.expander("🔮 7-Day Load Forecasting", expanded=False):
+        if "Total kW" in df.columns and len(df) > 48:  # Need at least 2 days of data
+            try:
+                import numpy as np
+                from statsmodels.tsa.holtwinters import ExponentialSmoothing
+
+                # Resample to hourly data for cleaner forecasting
+                df_hourly = df.set_index("timestamp").resample("h")["Total kW"].mean().reset_index()
+                df_hourly = df_hourly.dropna()
+
+                if len(df_hourly) < 24:
+                    st.warning("Need at least 24 hours of data for forecasting")
+                else:
+                    # Prepare data
+                    ts_data = df_hourly.set_index("timestamp")["Total kW"]
+
+                    # Train Holt-Winters model
+                    with st.spinner("Training forecasting model..."):
+                        # Determine seasonality (24 hours = daily pattern)
+                        seasonal_periods = min(24, len(ts_data) // 2)
+
+                        try:
+                            model = ExponentialSmoothing(
+                                ts_data,
+                                seasonal_periods=seasonal_periods,
+                                trend="add",
+                                seasonal="add",
+                                initialization_method="estimated",
+                            )
+                            fitted_model = model.fit(optimized=True)
+
+                            # Forecast next 7 days (168 hours)
+                            forecast_steps = 168
+                            forecast = fitted_model.forecast(steps=forecast_steps)
+                            forecast_index = pd.date_range(
+                                start=ts_data.index[-1] + pd.Timedelta(hours=1), periods=forecast_steps, freq="h"
+                            )
+
+                            # Calculate prediction intervals (approximate)
+                            # Using residual standard deviation
+                            residuals = fitted_model.fittedvalues - ts_data
+                            std_residuals = residuals.std()
+                            confidence_level = 1.96  # 95% confidence
+
+                            forecast_df = pd.DataFrame(
+                                {
+                                    "timestamp": forecast_index,
+                                    "forecast": forecast.values,
+                                    "lower_bound": forecast.values - (confidence_level * std_residuals),
+                                    "upper_bound": forecast.values + (confidence_level * std_residuals),
+                                }
+                            )
+
+                            # Ensure bounds are non-negative
+                            forecast_df["lower_bound"] = forecast_df["lower_bound"].clip(lower=0)
+
+                            # Key metrics
+                            st.markdown("#### 📊 Forecast Summary")
+                            col1, col2, col3, col4 = st.columns(4)
+
+                            predicted_peak = forecast_df["forecast"].max()
+                            predicted_avg = forecast_df["forecast"].mean()
+                            total_forecasted_kwh = forecast_df["forecast"].sum()
+                            current_avg = ts_data[-24:].mean()  # Last 24 hours average
+
+                            col1.metric(
+                                "Predicted Peak (7d)",
+                                f"{predicted_peak:.1f} kW",
+                                delta=f"{((predicted_peak/MIC)*100):.1f}% of MIC",
+                            )
+                            col2.metric(
+                                "Avg Load (7d)",
+                                f"{predicted_avg:.1f} kW",
+                                delta=f"{predicted_avg - current_avg:+.1f} kW vs now",
+                            )
+                            col3.metric("Total Energy (7d)", f"{total_forecasted_kwh:.0f} kWh")
+                            col4.metric("Model Accuracy", f"{(1 - abs(residuals.mean() / ts_data.mean())) * 100:.1f}%")
+
+                            # Visualization
+                            st.markdown("#### 📈 Historical Data + 7-Day Forecast")
+
+                            fig_forecast = go.Figure()
+
+                            # Historical data (last 7 days)
+                            lookback_hours = min(168, len(ts_data))
+                            historical = ts_data.iloc[-lookback_hours:]
+
+                            fig_forecast.add_trace(
+                                go.Scatter(
+                                    x=historical.index,
+                                    y=historical.values,
+                                    mode="lines",
+                                    name="Historical",
+                                    line={"color": "#3B82F6", "width": 2},
+                                )
+                            )
+
+                            # Forecast
+                            fig_forecast.add_trace(
+                                go.Scatter(
+                                    x=forecast_df["timestamp"],
+                                    y=forecast_df["forecast"],
+                                    mode="lines",
+                                    name="Forecast",
+                                    line={"color": "#10B981", "width": 2, "dash": "dash"},
+                                )
+                            )
+
+                            # Confidence interval
+                            fig_forecast.add_trace(
+                                go.Scatter(
+                                    x=forecast_df["timestamp"].tolist() + forecast_df["timestamp"].tolist()[::-1],
+                                    y=forecast_df["upper_bound"].tolist() + forecast_df["lower_bound"].tolist()[::-1],
+                                    fill="toself",
+                                    fillcolor="rgba(16, 185, 129, 0.2)",
+                                    line={"color": "rgba(255,255,255,0)"},
+                                    name="95% Confidence",
+                                    showlegend=True,
+                                )
+                            )
+
+                            # Add MIC line
+                            fig_forecast.add_hline(
+                                y=MIC,
+                                line_dash="dot",
+                                line_color="red",
+                                annotation_text=f"MIC {MIC} kW",
+                                annotation_position="top right",
+                            )
+
+                            # Add warning threshold
+                            fig_forecast.add_hline(
+                                y=MIC * demand_warning_pct / 100,
+                                line_dash="dot",
+                                line_color="orange",
+                                annotation_text=f"Warning {demand_warning_pct}%",
+                                annotation_position="bottom right",
+                            )
+
+                            fig_forecast.update_layout(
+                                xaxis_title="Date/Time", yaxis_title="Power (kW)", hovermode="x unified", height=500
+                            )
+
+                            st.plotly_chart(fig_forecast, width="stretch")
+
+                            # Daily forecast breakdown
+                            st.markdown("#### 📅 Daily Forecast Breakdown")
+
+                            forecast_df["date"] = forecast_df["timestamp"].dt.date
+                            daily_forecast = (
+                                forecast_df.groupby("date").agg({"forecast": ["mean", "max", "min", "sum"]}).round(1)
+                            )
+                            daily_forecast.columns = ["Avg kW", "Peak kW", "Min kW", "Total kWh"]
+                            daily_forecast["Peak % of MIC"] = (daily_forecast["Peak kW"] / MIC * 100).round(1)
+
+                            st.dataframe(
+                                daily_forecast.style.background_gradient(
+                                    subset=["Peak % of MIC"], cmap="RdYlGn_r", vmin=50, vmax=100
+                                ),
+                                width="stretch",
+                                hide_index=True,
+                            )
+
+                            # Insights
+                            st.markdown("#### 💡 Insights")
+
+                            risk_days = daily_forecast[daily_forecast["Peak kW"] > (MIC * demand_warning_pct / 100)]
+                            if len(risk_days) > 0:
+                                st.warning(
+                                    f"⚠️ **{len(risk_days)} day(s)** predicted to exceed {demand_warning_pct}% demand threshold:\n"
+                                    + "\n".join(
+                                        [
+                                            f"- {date}: Peak {row['Peak kW']:.1f} kW ({row['Peak % of MIC']:.1f}% of MIC)"
+                                            for date, row in risk_days.iterrows()
+                                        ]
+                                    )
+                                )
+                            else:
+                                st.success("✅ No demand threshold violations predicted in next 7 days")
+
+                            # Compare to current week
+                            avg_change = ((predicted_avg - current_avg) / current_avg) * 100
+                            if abs(avg_change) > 5:
+                                if avg_change > 0:
+                                    st.info(
+                                        f"📈 Load predicted to increase by {avg_change:.1f}% compared to current average"
+                                    )
+                                else:
+                                    st.info(
+                                        f"📉 Load predicted to decrease by {abs(avg_change):.1f}% compared to current average"
+                                    )
+
+                        except Exception as e:
+                            st.error(f"Forecasting model error: {e}")
+                            st.info("Try loading more historical data or check data quality")
+
+            except ImportError:
+                st.error("📦 Please install statsmodels: `pip install statsmodels>=0.14.0`")
+
+        else:
+            st.info("Need at least 48 hours of data for load forecasting")
+
+# ── Tab 2: Load Patterns ──────────────────────────────────────────────────────
 with tab2:
     if "Total kW" in df.columns:
+        st.markdown("## Peak Demand Analysis")
+
         st.subheader("Hourly peak demand vs MIC")
         df["hour"] = df["timestamp"].dt.hour
         hourly_peak = df.groupby("hour")["Total kW"].max().reset_index()
@@ -1423,13 +1924,10 @@ with tab2:
             hovermode="x unified",
         )
         st.plotly_chart(fig4, width="stretch")
-    else:
-        st.info("Total kW data not available.")
 
-# ── Tab 3: Load Profile Analysis ─────────────────────────────────────────────
-with tab3:
-    if "Total kW" in df.columns:
-        st.subheader("⚡ Daily Load Profile Analysis")
+        # Load Profile Analysis (merged from old tab3)
+        st.markdown("---")
+        st.markdown("## Load Profile Analysis")
 
         st.markdown("""
         Understand your energy consumption patterns throughout the day.
@@ -1751,8 +2249,9 @@ with tab3:
     else:
         st.info("Total kW data not available.")
 
-# ── Tab 4: Efficiency Score Heatmap ───────────────────────────────────────────
-with tab4:
+# ── Tab 3: Efficiency & Power Quality ────────────────────────────────────────
+with tab3:
+    # Efficiency Score content moved from old tab4
     if "Total kW" in df.columns and "Total kVA" in df.columns and "Average PF" in df.columns:
         st.subheader("📊 Daily Efficiency Score Heatmap")
 
@@ -1994,825 +2493,441 @@ Efficiency Score = ({pf:.4f} × 60) + ({ratio:.4f} × 40)
     else:
         st.info("Power Factor or kW/kVA data not available for efficiency calculation")
 
-# ── Tab 5: Load Forecasting ───────────────────────────────────────────────────
-with tab5:
-    if "Total kW" in df.columns and len(df) > 48:  # Need at least 2 days of data
-        st.subheader("⚡ 7-Day Load Forecasting")
+    # Anomaly Detection (moved from old tab6) - as expander
+    st.markdown("---")
+    with st.expander("🚨 Anomaly Detection", expanded=False):
+        if "Total kW" in df.columns and len(df) > 24:
+            st.markdown("""
+            Anomaly detection identifies unusual energy consumption patterns that deviate from normal behavior.
+            This helps identify:
+            - Equipment malfunctions or inefficiencies
+            - Unexpected operation during off-hours
+            - Sudden spikes or drops in demand
+            - Irregular consumption patterns that may indicate issues
 
-        try:
-            import numpy as np
-            from statsmodels.tsa.holtwinters import ExponentialSmoothing
-
-            # Resample to hourly data for cleaner forecasting
-            df_hourly = df.set_index("timestamp").resample("h")["Total kW"].mean().reset_index()
-            df_hourly = df_hourly.dropna()
-
-            if len(df_hourly) < 24:
-                st.warning("Need at least 24 hours of data for forecasting")
-            else:
-                # Prepare data
-                ts_data = df_hourly.set_index("timestamp")["Total kW"]
-
-                # Train Holt-Winters model
-                with st.spinner("Training forecasting model..."):
-                    # Determine seasonality (24 hours = daily pattern)
-                    seasonal_periods = min(24, len(ts_data) // 2)
-
-                    try:
-                        model = ExponentialSmoothing(
-                            ts_data,
-                            seasonal_periods=seasonal_periods,
-                            trend="add",
-                            seasonal="add",
-                            initialization_method="estimated",
-                        )
-                        fitted_model = model.fit(optimized=True)
-
-                        # Forecast next 7 days (168 hours)
-                        forecast_steps = 168
-                        forecast = fitted_model.forecast(steps=forecast_steps)
-                        forecast_index = pd.date_range(
-                            start=ts_data.index[-1] + pd.Timedelta(hours=1), periods=forecast_steps, freq="h"
-                        )
-
-                        # Calculate prediction intervals (approximate)
-                        # Using residual standard deviation
-                        residuals = fitted_model.fittedvalues - ts_data
-                        std_residuals = residuals.std()
-                        confidence_level = 1.96  # 95% confidence
-
-                        forecast_df = pd.DataFrame(
-                            {
-                                "timestamp": forecast_index,
-                                "forecast": forecast.values,
-                                "lower_bound": forecast.values - (confidence_level * std_residuals),
-                                "upper_bound": forecast.values + (confidence_level * std_residuals),
-                            }
-                        )
-
-                        # Ensure bounds are non-negative
-                        forecast_df["lower_bound"] = forecast_df["lower_bound"].clip(lower=0)
-
-                        # Key metrics
-                        st.markdown("### 📊 Forecast Summary")
-                        col1, col2, col3, col4 = st.columns(4)
-
-                        predicted_peak = forecast_df["forecast"].max()
-                        predicted_avg = forecast_df["forecast"].mean()
-                        total_forecasted_kwh = forecast_df["forecast"].sum()
-                        current_avg = ts_data[-24:].mean()  # Last 24 hours average
-
-                        col1.metric(
-                            "Predicted Peak (7d)",
-                            f"{predicted_peak:.1f} kW",
-                            delta=f"{((predicted_peak/MIC)*100):.1f}% of MIC",
-                        )
-                        col2.metric(
-                            "Avg Load (7d)",
-                            f"{predicted_avg:.1f} kW",
-                            delta=f"{predicted_avg - current_avg:+.1f} kW vs now",
-                        )
-                        col3.metric("Total Energy (7d)", f"{total_forecasted_kwh:.0f} kWh")
-                        col4.metric("Model Accuracy", f"{(1 - abs(residuals.mean() / ts_data.mean())) * 100:.1f}%")
-
-                        # Visualization
-                        st.markdown("### 📈 Historical Data + 7-Day Forecast")
-
-                        fig_forecast = go.Figure()
-
-                        # Historical data (last 7 days)
-                        lookback_hours = min(168, len(ts_data))
-                        historical = ts_data.iloc[-lookback_hours:]
-
-                        fig_forecast.add_trace(
-                            go.Scatter(
-                                x=historical.index,
-                                y=historical.values,
-                                mode="lines",
-                                name="Historical",
-                                line={"color": "#3B82F6", "width": 2},
-                            )
-                        )
-
-                        # Forecast
-                        fig_forecast.add_trace(
-                            go.Scatter(
-                                x=forecast_df["timestamp"],
-                                y=forecast_df["forecast"],
-                                mode="lines",
-                                name="Forecast",
-                                line={"color": "#10B981", "width": 2, "dash": "dash"},
-                            )
-                        )
-
-                        # Confidence interval
-                        fig_forecast.add_trace(
-                            go.Scatter(
-                                x=forecast_df["timestamp"].tolist() + forecast_df["timestamp"].tolist()[::-1],
-                                y=forecast_df["upper_bound"].tolist() + forecast_df["lower_bound"].tolist()[::-1],
-                                fill="toself",
-                                fillcolor="rgba(16, 185, 129, 0.2)",
-                                line={"color": "rgba(255,255,255,0)"},
-                                name="95% Confidence",
-                                showlegend=True,
-                            )
-                        )
-
-                        # Add MIC line
-                        fig_forecast.add_hline(
-                            y=MIC,
-                            line_dash="dot",
-                            line_color="red",
-                            annotation_text=f"MIC {MIC} kW",
-                            annotation_position="top right",
-                        )
-
-                        # Add warning threshold
-                        fig_forecast.add_hline(
-                            y=MIC * demand_warning_pct / 100,
-                            line_dash="dot",
-                            line_color="orange",
-                            annotation_text=f"Warning {demand_warning_pct}%",
-                            annotation_position="bottom right",
-                        )
-
-                        fig_forecast.update_layout(
-                            xaxis_title="Date/Time", yaxis_title="Power (kW)", hovermode="x unified", height=500
-                        )
-
-                        st.plotly_chart(fig_forecast, width="stretch")
-
-                        # Daily forecast breakdown
-                        st.markdown("### 📅 Daily Forecast Breakdown")
-
-                        forecast_df["date"] = forecast_df["timestamp"].dt.date
-                        daily_forecast = (
-                            forecast_df.groupby("date").agg({"forecast": ["mean", "max", "min", "sum"]}).round(1)
-                        )
-                        daily_forecast.columns = ["Avg kW", "Peak kW", "Min kW", "Total kWh"]
-                        daily_forecast["Peak % of MIC"] = (daily_forecast["Peak kW"] / MIC * 100).round(1)
-
-                        st.dataframe(
-                            daily_forecast.style.background_gradient(
-                                subset=["Peak % of MIC"], cmap="RdYlGn_r", vmin=50, vmax=100
-                            ),
-                            width="stretch",
-                            hide_index=True,
-                        )
-
-                        # Insights
-                        st.markdown("### 💡 Insights")
-
-                        risk_days = daily_forecast[daily_forecast["Peak kW"] > (MIC * demand_warning_pct / 100)]
-                        if len(risk_days) > 0:
-                            st.warning(
-                                f"⚠️ **{len(risk_days)} day(s)** predicted to exceed {demand_warning_pct}% demand threshold:\n"
-                                + "\n".join(
-                                    [
-                                        f"- {date}: Peak {row['Peak kW']:.1f} kW ({row['Peak % of MIC']:.1f}% of MIC)"
-                                        for date, row in risk_days.iterrows()
-                                    ]
-                                )
-                            )
-                        else:
-                            st.success("✅ No demand threshold violations predicted in next 7 days")
-
-                        # Compare to current week
-                        avg_change = ((predicted_avg - current_avg) / current_avg) * 100
-                        if abs(avg_change) > 5:
-                            if avg_change > 0:
-                                st.info(
-                                    f"📈 Load predicted to increase by {avg_change:.1f}% compared to current average"
-                                )
-                            else:
-                                st.info(
-                                    f"📉 Load predicted to decrease by {abs(avg_change):.1f}% compared to current average"
-                                )
-
-                    except Exception as e:
-                        st.error(f"Forecasting model error: {e}")
-                        st.info("Try loading more historical data or check data quality")
-
-        except ImportError:
-            st.error("📦 Please install statsmodels: `pip install statsmodels>=0.14.0`")
-
-    else:
-        st.info("Need at least 48 hours of data for load forecasting")
-
-# ── Tab 6: Anomaly Detection ──────────────────────────────────────────────────
-with tab6:
-    if "Total kW" in df.columns and len(df) > 24:
-        st.subheader("🚨 Anomaly Detection")
-
-        st.markdown("""
-        Anomaly detection identifies unusual energy consumption patterns that deviate from normal behavior.
-        This helps identify:
-        - Equipment malfunctions or inefficiencies
-        - Unexpected operation during off-hours
-        - Sudden spikes or drops in demand
-        - Irregular consumption patterns that may indicate issues
-
-        The system analyzes power consumption (kW, kVA, PF) along with time-of-day and day-of-week patterns
-        to flag readings that are statistically abnormal.
-        """)
-
-        try:
-            import numpy as np
-            from sklearn.ensemble import IsolationForest
-
-            # Prepare features for anomaly detection
-            df_anomaly = df.copy()
-            df_anomaly["hour"] = df_anomaly["timestamp"].dt.hour
-            df_anomaly["day_of_week"] = df_anomaly["timestamp"].dt.dayofweek
-            df_anomaly["is_weekend"] = df_anomaly["day_of_week"].isin([5, 6]).astype(int)
-
-            # Features for anomaly detection
-            features = ["Total kW"]
-            if "Total kVA" in df_anomaly.columns:
-                features.append("Total kVA")
-            if "Average PF" in df_anomaly.columns:
-                features.append("Average PF")
-
-            features.extend(["hour", "is_weekend"])
-
-            X = df_anomaly[features].values
-
-            # Method selection
-            st.markdown("### Detection Method")
-            st.info("""
-            **Isolation Forest (ML)**: Machine learning algorithm that isolates anomalies by randomly partitioning data.
-            Better for complex, multi-dimensional patterns.
-
-            **Z-Score (Statistical)**: Classic statistical method measuring how many standard deviations a point is from the mean.
-            Simpler and faster, best for single-variable outliers.
+            The system analyzes power consumption (kW, kVA, PF) along with time-of-day and day-of-week patterns
+            to flag readings that are statistically abnormal.
             """)
-            detection_method = st.radio(
-                "Choose detection algorithm:", ["Isolation Forest (ML)", "Z-Score (Statistical)"], horizontal=True
-            )
 
-            if detection_method == "Isolation Forest (ML)":
-                # Isolation Forest
-                contamination = st.slider(
-                    "Contamination (expected % of anomalies)",
-                    min_value=0.01,
-                    max_value=0.20,
-                    value=0.05,
-                    step=0.01,
-                    format="%.2f",
+            try:
+                import numpy as np
+                from sklearn.ensemble import IsolationForest
+
+                # Prepare features for anomaly detection
+                df_anomaly = df.copy()
+                df_anomaly["hour"] = df_anomaly["timestamp"].dt.hour
+                df_anomaly["day_of_week"] = df_anomaly["timestamp"].dt.dayofweek
+                df_anomaly["is_weekend"] = df_anomaly["day_of_week"].isin([5, 6]).astype(int)
+
+                # Features for anomaly detection
+                features = ["Total kW"]
+                if "Total kVA" in df_anomaly.columns:
+                    features.append("Total kVA")
+                if "Average PF" in df_anomaly.columns:
+                    features.append("Average PF")
+
+                features.extend(["hour", "is_weekend"])
+
+                X = df_anomaly[features].values
+
+                # Method selection
+                st.markdown("#### Detection Method")
+                st.info("""
+                **Isolation Forest (ML)**: Machine learning algorithm that isolates anomalies by randomly partitioning data.
+                Better for complex, multi-dimensional patterns.
+
+                **Z-Score (Statistical)**: Classic statistical method measuring how many standard deviations a point is from the mean.
+                Simpler and faster, best for single-variable outliers.
+                """)
+                detection_method = st.radio(
+                    "Choose detection algorithm:", ["Isolation Forest (ML)", "Z-Score (Statistical)"], horizontal=True
                 )
 
-                with st.spinner("Detecting anomalies using Isolation Forest..."):
-                    iso_forest = IsolationForest(contamination=contamination, random_state=42, n_estimators=100)
-                    df_anomaly["anomaly"] = iso_forest.fit_predict(X)
-                    df_anomaly["anomaly_score"] = iso_forest.score_samples(X)
+                if detection_method == "Isolation Forest (ML)":
+                    # Isolation Forest
+                    contamination = st.slider(
+                        "Contamination (expected % of anomalies)",
+                        min_value=0.01,
+                        max_value=0.20,
+                        value=0.05,
+                        step=0.01,
+                        format="%.2f",
+                    )
 
-                    # -1 = anomaly, 1 = normal
-                    df_anomaly["is_anomaly"] = df_anomaly["anomaly"] == -1
+                    with st.spinner("Detecting anomalies using Isolation Forest..."):
+                        iso_forest = IsolationForest(contamination=contamination, random_state=42, n_estimators=100)
+                        df_anomaly["anomaly"] = iso_forest.fit_predict(X)
+                        df_anomaly["anomaly_score"] = iso_forest.score_samples(X)
 
-            else:
-                # Z-Score method
-                z_threshold = st.slider(
-                    "Z-Score threshold (std deviations)", min_value=2.0, max_value=4.0, value=3.0, step=0.5
-                )
+                        # -1 = anomaly, 1 = normal
+                        df_anomaly["is_anomaly"] = df_anomaly["anomaly"] == -1
 
-                with st.spinner("Detecting anomalies using Z-Score..."):
-                    # Calculate z-scores for kW
-                    mean_kw = df_anomaly["Total kW"].mean()
-                    std_kw = df_anomaly["Total kW"].std()
-                    df_anomaly["z_score"] = np.abs((df_anomaly["Total kW"] - mean_kw) / std_kw)
-                    df_anomaly["is_anomaly"] = df_anomaly["z_score"] > z_threshold
-                    df_anomaly["anomaly_score"] = -df_anomaly["z_score"]  # Negative for consistency
+                else:
+                    # Z-Score method
+                    z_threshold = st.slider(
+                        "Z-Score threshold (std deviations)", min_value=2.0, max_value=4.0, value=3.0, step=0.5
+                    )
 
-            # Statistics
-            n_anomalies = df_anomaly["is_anomaly"].sum()
-            anomaly_pct = (n_anomalies / len(df_anomaly)) * 100
+                    with st.spinner("Detecting anomalies using Z-Score..."):
+                        # Calculate z-scores for kW
+                        mean_kw = df_anomaly["Total kW"].mean()
+                        std_kw = df_anomaly["Total kW"].std()
+                        df_anomaly["z_score"] = np.abs((df_anomaly["Total kW"] - mean_kw) / std_kw)
+                        df_anomaly["is_anomaly"] = df_anomaly["z_score"] > z_threshold
+                        df_anomaly["anomaly_score"] = -df_anomaly["z_score"]  # Negative for consistency
 
-            st.markdown("### 📊 Detection Results")
-            col1, col2, col3, col4 = st.columns(4)
+                # Statistics
+                n_anomalies = df_anomaly["is_anomaly"].sum()
+                anomaly_pct = (n_anomalies / len(df_anomaly)) * 100
 
-            col1.metric("Anomalies Detected", f"{n_anomalies}")
-            col2.metric("Anomaly Rate", f"{anomaly_pct:.2f}%")
+                st.markdown("#### 📊 Detection Results")
+                col1, col2, col3, col4 = st.columns(4)
 
-            if n_anomalies > 0:
-                anomaly_data = df_anomaly[df_anomaly["is_anomaly"]]
-                col3.metric("Max Anomaly kW", f"{anomaly_data['Total kW'].max():.1f} kW")
-                col4.metric("Min Anomaly kW", f"{anomaly_data['Total kW'].min():.1f} kW")
+                col1.metric("Anomalies Detected", f"{n_anomalies}")
+                col2.metric("Anomaly Rate", f"{anomaly_pct:.2f}%")
 
-            # Visualization
-            st.markdown("### 📈 Time Series with Anomalies")
+                if n_anomalies > 0:
+                    anomaly_data = df_anomaly[df_anomaly["is_anomaly"]]
+                    col3.metric("Max Anomaly kW", f"{anomaly_data['Total kW'].max():.1f} kW")
+                    col4.metric("Min Anomaly kW", f"{anomaly_data['Total kW'].min():.1f} kW")
 
-            fig_anomaly = go.Figure()
+                # Visualization
+                st.markdown("#### 📈 Time Series with Anomalies")
 
-            # Normal data
-            normal_data = df_anomaly[~df_anomaly["is_anomaly"]]
-            fig_anomaly.add_trace(
-                go.Scatter(
-                    x=normal_data["timestamp"],
-                    y=normal_data["Total kW"],
-                    mode="markers",
-                    name="Normal",
-                    marker={"color": "#3B82F6", "size": 4},
-                )
-            )
+                fig_anomaly = go.Figure()
 
-            # Anomalies
-            if n_anomalies > 0:
-                anomaly_data = df_anomaly[df_anomaly["is_anomaly"]]
+                # Normal data
+                normal_data = df_anomaly[~df_anomaly["is_anomaly"]]
                 fig_anomaly.add_trace(
                     go.Scatter(
-                        x=anomaly_data["timestamp"],
-                        y=anomaly_data["Total kW"],
+                        x=normal_data["timestamp"],
+                        y=normal_data["Total kW"],
                         mode="markers",
-                        name="Anomaly",
-                        marker={"color": "#EF4444", "size": 10, "symbol": "x"},
+                        name="Normal",
+                        marker={"color": "#3B82F6", "size": 4},
                     )
                 )
 
-            fig_anomaly.update_layout(
-                xaxis_title="Date/Time", yaxis_title="Power (kW)", hovermode="closest", height=400
-            )
-
-            st.plotly_chart(fig_anomaly, width="stretch")
-
-            # Anomaly details
-            if n_anomalies > 0:
-                st.markdown("### 🔍 Anomaly Details")
-
-                anomaly_table = anomaly_data[["timestamp", "Total kW", "hour", "day_of_week"]].copy()
-
-                if "Total kVA" in anomaly_table.columns:
-                    anomaly_table["Total kVA"] = anomaly_data["Total kVA"]
-                if "Average PF" in anomaly_table.columns:
-                    anomaly_table["Average PF"] = anomaly_data["Average PF"]
-
-                anomaly_table["anomaly_score"] = anomaly_data["anomaly_score"]
-                anomaly_table = anomaly_table.sort_values("timestamp", ascending=False)
-
-                st.dataframe(
-                    anomaly_table.head(20).style.background_gradient(subset=["Total kW"], cmap="RdYlGn_r"),
-                    width="stretch",
-                    hide_index=True,
-                )
-
-                # Patterns
-                st.markdown("### 📊 Anomaly Patterns")
-
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    # Hour distribution
-                    hourly_anomalies = anomaly_data.groupby("hour").size()
-                    fig_hour = px.bar(
-                        x=hourly_anomalies.index,
-                        y=hourly_anomalies.values,
-                        labels={"x": "Hour of Day", "y": "Anomaly Count"},
-                        title="Anomalies by Hour",
-                    )
-                    st.plotly_chart(fig_hour, width="stretch")
-
-                with col2:
-                    # Day of week distribution
-                    dow_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-                    dow_anomalies = anomaly_data.groupby("day_of_week").size().reindex(range(7), fill_value=0)
-                    fig_dow = px.bar(
-                        x=[dow_names[i] for i in dow_anomalies.index],
-                        y=dow_anomalies.values,
-                        labels={"x": "Day of Week", "y": "Anomaly Count"},
-                        title="Anomalies by Day of Week",
-                    )
-                    st.plotly_chart(fig_dow, width="stretch")
-
-                # Insights
-                st.markdown("### 💡 Insights")
-
-                # Most common anomaly hours
-                top_hours = hourly_anomalies.nlargest(3)
-                if len(top_hours) > 0:
-                    st.info(
-                        "🕐 Most anomalies occur at: "
-                        + ", ".join([f"{h:02d}:00 ({count} times)" for h, count in top_hours.items()])
+                # Anomalies
+                if n_anomalies > 0:
+                    anomaly_data = df_anomaly[df_anomaly["is_anomaly"]]
+                    fig_anomaly.add_trace(
+                        go.Scatter(
+                            x=anomaly_data["timestamp"],
+                            y=anomaly_data["Total kW"],
+                            mode="markers",
+                            name="Anomaly",
+                            marker={"color": "#EF4444", "size": 10, "symbol": "x"},
+                        )
                     )
 
-                # Weekend vs weekday
-                weekend_anomalies = anomaly_data[anomaly_data["is_weekend"] == 1]
-                weekday_anomalies = anomaly_data[anomaly_data["is_weekend"] == 0]
-
-                if len(weekend_anomalies) > len(weekday_anomalies):
-                    st.warning("⚠️ More anomalies detected on weekends - check if equipment running unnecessarily")
-                elif len(weekday_anomalies) > len(weekend_anomalies) * 2:
-                    st.info("📊 Anomalies primarily on weekdays - may indicate operational issues")
-
-            # Export
-            csv = df_anomaly[df_anomaly["is_anomaly"]][["timestamp", "Total kW", "anomaly_score"]].to_csv(index=False)
-            st.download_button(
-                "📥 Download Anomalies CSV",
-                data=csv,
-                file_name=f"anomalies_{datetime.now(UTC).strftime('%Y%m%d')}.csv",
-                mime="text/csv",
-            )
-
-        except ImportError:
-            st.error("📦 Please install scikit-learn: `pip install scikit-learn>=1.3.0`")
-
-    else:
-        st.info("Need at least 24 hours of data for anomaly detection")
-
-# ── Tab 7: Period Comparison ──────────────────────────────────────────────────
-with tab7:
-    if "Total kW" in df.columns and len(df) >= 7:
-        st.subheader("📊 Period Comparison Analysis")
-
-        st.markdown("""
-        Compare energy consumption, demand, and costs across different time periods.
-        This helps identify trends and seasonal patterns in energy usage.
-        """)
-
-        # Prepare data with time calculations
-        df_periods = df.copy()
-        df_periods["date"] = df_periods["timestamp"].dt.date
-        df_periods["hour"] = df_periods["timestamp"].dt.hour
-
-        # Calculate energy (kWh)
-        df_periods["time_diff_hours"] = df_periods["timestamp"].diff().dt.total_seconds() / 3600
-        df_periods.loc[df_periods["time_diff_hours"] < 0, "time_diff_hours"] = 0
-        df_periods.loc[df_periods["time_diff_hours"] > 1, "time_diff_hours"] = 0
-        df_periods["kWh"] = df_periods["Total kW"] * df_periods["time_diff_hours"]
-
-        # Time-of-day categorization
-        df_periods["is_day"] = df_periods["hour"].isin(INDUSTRIAL_LEU_TARIFF["day_hours"])
-
-        # Define periods
-        today = df_periods["date"].max()
-
-        # Last 7 days
-        last_7_days_start = today - timedelta(days=6)
-        last_7_days_data = df_periods[df_periods["date"] >= last_7_days_start]
-
-        # Previous week (7 days before the last 7 days)
-        prev_week_end = last_7_days_start - timedelta(days=1)
-        prev_week_start = prev_week_end - timedelta(days=6)
-        prev_week_data = df_periods[(df_periods["date"] >= prev_week_start) & (df_periods["date"] <= prev_week_end)]
-
-        # Previous month (30 days before today)
-        prev_month_start = today - timedelta(days=36)  # 30 days + 7 days
-        prev_month_end = today - timedelta(days=7)
-        prev_month_data = df_periods[(df_periods["date"] >= prev_month_start) & (df_periods["date"] <= prev_month_end)]
-
-        def calculate_period_metrics(period_data, period_name, period_days):
-            """Calculate comprehensive metrics for a time period."""
-            if len(period_data) == 0:
-                return None
-
-            metrics = {
-                "Period": period_name,
-                "Days": period_days,
-                "Total kWh": period_data["kWh"].sum(),
-                "Avg Daily kWh": period_data["kWh"].sum() / period_days if period_days > 0 else 0,
-                "Peak Demand (kW)": period_data["Total kW"].max(),
-                "Avg Load (kW)": period_data["Total kW"].mean(),
-                "Avg Power Factor": period_data["Average PF"].mean() if "Average PF" in period_data.columns else None,
-                "Day kWh": period_data[period_data["is_day"]]["kWh"].sum(),
-                "Night kWh": period_data[~period_data["is_day"]]["kWh"].sum(),
-            }
-
-            # Calculate cost
-            total_kwh = metrics["Total kWh"]
-            day_kwh = metrics["Day kWh"]
-            night_kwh = metrics["Night kWh"]
-
-            if total_kwh > 0:
-                # Energy charge
-                energy_cost = total_kwh * INDUSTRIAL_LEU_TARIFF["energy_rate"]
-
-                # DUoS charges (prorated)
-                duos_standing = INDUSTRIAL_LEU_TARIFF["duos_standing_charge_monthly"] / 30 * period_days
-                duos_capacity = (
-                    INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"]
-                    * INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]
-                    / 30
-                    * period_days
-                )
-                duos_energy = (
-                    day_kwh * INDUSTRIAL_LEU_TARIFF["duos_day_rate"]
-                    + night_kwh * INDUSTRIAL_LEU_TARIFF["duos_night_rate"]
+                fig_anomaly.update_layout(
+                    xaxis_title="Date/Time", yaxis_title="Power (kW)", hovermode="closest", height=400
                 )
 
-                # TUoS charges
-                day_mwh = day_kwh / 1000
-                night_mwh = night_kwh / 1000
-                total_mwh = total_kwh / 1000
+                st.plotly_chart(fig_anomaly, width="stretch")
 
-                demand_network = total_mwh * INDUSTRIAL_LEU_TARIFF["demand_network_capacity_per_mwh"]
-                tuos_day = day_mwh * INDUSTRIAL_LEU_TARIFF["tuos_day_rate_per_mwh"]
-                tuos_night = night_mwh * INDUSTRIAL_LEU_TARIFF["tuos_night_rate_per_mwh"]
+                # Anomaly details
+                if n_anomalies > 0:
+                    st.markdown("#### 🔍 Anomaly Details")
 
-                # Supplier capacity (prorated)
-                supplier_capacity = INDUSTRIAL_LEU_TARIFF["supplier_capacity_charge_monthly"] / 30 * period_days
+                    anomaly_table = anomaly_data[["timestamp", "Total kW", "hour", "day_of_week"]].copy()
 
-                # Market charges
-                capacity_social = total_kwh * INDUSTRIAL_LEU_TARIFF["capacity_socialisation_charge"]
-                imperfections = total_kwh * INDUSTRIAL_LEU_TARIFF["imperfections_charge"]
-                market_op = total_kwh * INDUSTRIAL_LEU_TARIFF["market_operator_charge"]
-                currency_adj = total_kwh * INDUSTRIAL_LEU_TARIFF["currency_adjustment_charge"]
+                    if "Total kVA" in anomaly_table.columns:
+                        anomaly_table["Total kVA"] = anomaly_data["Total kVA"]
+                    if "Average PF" in anomaly_table.columns:
+                        anomaly_table["Average PF"] = anomaly_data["Average PF"]
 
-                # Levies (prorated)
-                pso_levy = INDUSTRIAL_LEU_TARIFF["pso_levy_monthly"] / 30 * period_days
-                eeos = total_kwh * (INDUSTRIAL_LEU_TARIFF["eeos_charge"] + INDUSTRIAL_LEU_TARIFF["eeos_credit"])
+                    anomaly_table["anomaly_score"] = anomaly_data["anomaly_score"]
+                    anomaly_table = anomaly_table.sort_values("timestamp", ascending=False)
 
-                # Electricity tax
-                elec_tax = total_kwh * INDUSTRIAL_LEU_TARIFF["electricity_tax"]
-
-                # Subtotal before VAT
-                subtotal = (
-                    energy_cost
-                    + duos_standing
-                    + duos_capacity
-                    + duos_energy
-                    + demand_network
-                    + tuos_day
-                    + tuos_night
-                    + supplier_capacity
-                    + capacity_social
-                    + imperfections
-                    + market_op
-                    + currency_adj
-                    + pso_levy
-                    + eeos
-                    + elec_tax
-                )
-
-                # VAT
-                vat = subtotal * INDUSTRIAL_LEU_TARIFF["vat_rate"]
-                total_cost = subtotal + vat
-
-                metrics["Estimated Cost (€)"] = round(total_cost, 2)
-                metrics["Cost per kWh (€)"] = round(total_cost / total_kwh, 4) if total_kwh > 0 else 0
-                metrics["Avg Daily Cost (€)"] = round(total_cost / period_days, 2) if period_days > 0 else 0
-            else:
-                metrics["Estimated Cost (€)"] = 0
-                metrics["Cost per kWh (€)"] = 0
-                metrics["Avg Daily Cost (€)"] = 0
-
-            return metrics
-
-        # Calculate metrics for each period
-        last_7_metrics = calculate_period_metrics(last_7_days_data, "Last 7 Days", 7)
-        prev_week_metrics = calculate_period_metrics(prev_week_data, "Previous Week", 7)
-        prev_month_metrics = calculate_period_metrics(
-            prev_month_data, "Previous Month", (prev_month_end - prev_month_start).days + 1
-        )
-
-        # Create comparison table
-        comparison_data = []
-        for metrics in [last_7_metrics, prev_week_metrics, prev_month_metrics]:
-            if metrics:
-                comparison_data.append(metrics)
-
-        if comparison_data:
-            comparison_df = pd.DataFrame(comparison_data)
-
-            # Display key metrics comparison
-            st.markdown("### 📈 Key Metrics Comparison")
-
-            col1, col2, col3 = st.columns(3)
-
-            with col1:
-                st.metric(
-                    "Last 7 Days - Total kWh",
-                    f"{last_7_metrics['Total kWh']:,.1f}" if last_7_metrics else "N/A",
-                )
-                st.metric(
-                    "Estimated Cost",
-                    f"€{last_7_metrics['Estimated Cost (€)']:,.2f}" if last_7_metrics else "N/A",
-                )
-
-            with col2:
-                if prev_week_metrics and last_7_metrics:
-                    kwh_change = (
-                        (last_7_metrics["Total kWh"] - prev_week_metrics["Total kWh"])
-                        / prev_week_metrics["Total kWh"]
-                        * 100
-                        if prev_week_metrics["Total kWh"] > 0
-                        else 0
-                    )
-                    cost_change = (
-                        (last_7_metrics["Estimated Cost (€)"] - prev_week_metrics["Estimated Cost (€)"])
-                        / prev_week_metrics["Estimated Cost (€)"]
-                        * 100
-                        if prev_week_metrics["Estimated Cost (€)"] > 0
-                        else 0
+                    st.dataframe(
+                        anomaly_table.head(20).style.background_gradient(subset=["Total kW"], cmap="RdYlGn_r"),
+                        width="stretch",
+                        hide_index=True,
                     )
 
-                    st.metric(
-                        "vs Previous Week - kWh",
-                        f"{prev_week_metrics['Total kWh']:,.1f}",
-                        delta=f"{kwh_change:+.1f}%",
-                        delta_color="inverse",
-                    )
-                    st.metric(
-                        "vs Previous Week - Cost",
-                        f"€{prev_week_metrics['Estimated Cost (€)']:,.2f}",
-                        delta=f"{cost_change:+.1f}%",
-                        delta_color="inverse",
-                    )
-                else:
-                    st.info("Previous week data not available")
+                    # Patterns
+                    st.markdown("#### 📊 Anomaly Patterns")
 
-            with col3:
-                if prev_month_metrics and last_7_metrics:
-                    # Normalize to daily average for fair comparison
-                    last_7_daily = last_7_metrics["Avg Daily kWh"]
-                    prev_month_daily = prev_month_metrics["Avg Daily kWh"]
+                    col1, col2 = st.columns(2)
 
-                    daily_kwh_change = (
-                        (last_7_daily - prev_month_daily) / prev_month_daily * 100 if prev_month_daily > 0 else 0
-                    )
+                    with col1:
+                        # Hour distribution
+                        hourly_anomalies = anomaly_data.groupby("hour").size()
+                        fig_hour = px.bar(
+                            x=hourly_anomalies.index,
+                            y=hourly_anomalies.values,
+                            labels={"x": "Hour of Day", "y": "Anomaly Count"},
+                            title="Anomalies by Hour",
+                        )
+                        st.plotly_chart(fig_hour, width="stretch")
 
-                    st.metric(
-                        "Previous Month - Avg Daily kWh",
-                        f"{prev_month_daily:,.1f}",
-                        delta=f"{daily_kwh_change:+.1f}%",
-                        delta_color="inverse",
-                    )
-                    st.metric(
-                        "Total Cost (Full Period)",
-                        f"€{prev_month_metrics['Estimated Cost (€)']:,.2f}",
-                    )
-                else:
-                    st.info("Previous month data not available")
+                    with col2:
+                        # Day of week distribution
+                        dow_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                        dow_anomalies = anomaly_data.groupby("day_of_week").size().reindex(range(7), fill_value=0)
+                        fig_dow = px.bar(
+                            x=[dow_names[i] for i in dow_anomalies.index],
+                            y=dow_anomalies.values,
+                            labels={"x": "Day of Week", "y": "Anomaly Count"},
+                            title="Anomalies by Day of Week",
+                        )
+                        st.plotly_chart(fig_dow, width="stretch")
 
-            # Detailed comparison table
-            st.markdown("### 📋 Detailed Comparison Table")
+                    # Insights
+                    st.markdown("#### 💡 Insights")
 
-            display_columns = [
-                "Period",
-                "Days",
-                "Total kWh",
-                "Avg Daily kWh",
-                "Peak Demand (kW)",
-                "Avg Load (kW)",
-                "Avg Power Factor",
-                "Estimated Cost (€)",
-                "Avg Daily Cost (€)",
-                "Cost per kWh (€)",
-            ]
+                    # Most common anomaly hours
+                    top_hours = hourly_anomalies.nlargest(3)
+                    if len(top_hours) > 0:
+                        st.info(
+                            "🕐 Most anomalies occur at: "
+                            + ", ".join([f"{h:02d}:00 ({count} times)" for h, count in top_hours.items()])
+                        )
 
-            st.dataframe(
-                comparison_df[display_columns]
-                .style.background_gradient(subset=["Total kWh"], cmap="YlGn")
-                .background_gradient(subset=["Estimated Cost (€)"], cmap="YlOrRd")
-                .format(
-                    {
-                        "Total kWh": "{:,.1f}",
-                        "Avg Daily kWh": "{:,.1f}",
-                        "Peak Demand (kW)": "{:.1f}",
-                        "Avg Load (kW)": "{:.1f}",
-                        "Avg Power Factor": "{:.3f}",
-                        "Estimated Cost (€)": "€{:,.2f}",
-                        "Avg Daily Cost (€)": "€{:.2f}",
-                        "Cost per kWh (€)": "€{:.4f}",
-                    }
-                ),
-                width="stretch",
-                hide_index=True,
-            )
+                    # Weekend vs weekday
+                    weekend_anomalies = anomaly_data[anomaly_data["is_weekend"] == 1]
+                    weekday_anomalies = anomaly_data[anomaly_data["is_weekend"] == 0]
 
-            # Visualization - Energy consumption comparison
-            st.markdown("### 📊 Energy Consumption Comparison")
+                    if len(weekend_anomalies) > len(weekday_anomalies):
+                        st.warning("⚠️ More anomalies detected on weekends - check if equipment running unnecessarily")
+                    elif len(weekday_anomalies) > len(weekend_anomalies) * 2:
+                        st.info("📊 Anomalies primarily on weekdays - may indicate operational issues")
 
-            fig_comparison = go.Figure()
-
-            periods = [m["Period"] for m in comparison_data]
-            total_kwh = [m["Total kWh"] for m in comparison_data]
-            day_kwh = [m["Day kWh"] for m in comparison_data]
-            night_kwh = [m["Night kWh"] for m in comparison_data]
-
-            fig_comparison.add_trace(go.Bar(name="Day (08:00-23:00)", x=periods, y=day_kwh, marker_color="#3B82F6"))
-
-            fig_comparison.add_trace(go.Bar(name="Night (23:00-08:00)", x=periods, y=night_kwh, marker_color="#1E40AF"))
-
-            fig_comparison.update_layout(
-                barmode="stack",
-                xaxis_title="Period",
-                yaxis_title="Energy Consumption (kWh)",
-                legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
-                height=400,
-            )
-
-            st.plotly_chart(fig_comparison, width="stretch")
-
-            # Cost comparison visualization
-            st.markdown("### 💰 Cost Comparison")
-
-            fig_cost = go.Figure()
-
-            costs = [m["Estimated Cost (€)"] for m in comparison_data]
-            avg_daily_costs = [m["Avg Daily Cost (€)"] for m in comparison_data]
-
-            fig_cost.add_trace(
-                go.Bar(
-                    name="Total Cost",
-                    x=periods,
-                    y=costs,
-                    marker_color="#10B981",
-                    text=[f"€{c:,.2f}" for c in costs],
-                    textposition="outside",
-                )
-            )
-
-            fig_cost.update_layout(
-                xaxis_title="Period",
-                yaxis_title="Estimated Cost (€)",
-                height=400,
-            )
-
-            st.plotly_chart(fig_cost, width="stretch")
-
-            # Insights
-            st.markdown("### 💡 Period Insights")
-
-            insights = []
-
-            if last_7_metrics and prev_week_metrics:
-                kwh_change = (
-                    (last_7_metrics["Total kWh"] - prev_week_metrics["Total kWh"])
-                    / prev_week_metrics["Total kWh"]
-                    * 100
-                    if prev_week_metrics["Total kWh"] > 0
-                    else 0
+                # Export
+                csv = df_anomaly[df_anomaly["is_anomaly"]][["timestamp", "Total kW", "anomaly_score"]].to_csv(index=False)
+                st.download_button(
+                    "📥 Download Anomalies CSV",
+                    data=csv,
+                    file_name=f"anomalies_{datetime.now(UTC).strftime('%Y%m%d')}.csv",
+                    mime="text/csv",
                 )
 
-                if abs(kwh_change) > 10:
-                    direction = "increased" if kwh_change > 0 else "decreased"
-                    color = "🔴" if kwh_change > 0 else "🟢"
-                    insights.append(
-                        f"{color} Energy consumption {direction} by **{abs(kwh_change):.1f}%** compared to previous week"
-                    )
-
-                peak_change = (
-                    (last_7_metrics["Peak Demand (kW)"] - prev_week_metrics["Peak Demand (kW)"])
-                    / prev_week_metrics["Peak Demand (kW)"]
-                    * 100
-                    if prev_week_metrics["Peak Demand (kW)"] > 0
-                    else 0
-                )
-
-                if abs(peak_change) > 5:
-                    insights.append(f"Peak demand changed by **{peak_change:+.1f}%** week-over-week")
-
-            # Day vs Night usage pattern
-            if last_7_metrics:
-                day_pct = (
-                    last_7_metrics["Day kWh"] / last_7_metrics["Total kWh"] * 100
-                    if last_7_metrics["Total kWh"] > 0
-                    else 0
-                )
-                night_pct = (
-                    last_7_metrics["Night kWh"] / last_7_metrics["Total kWh"] * 100
-                    if last_7_metrics["Total kWh"] > 0
-                    else 0
-                )
-
-                insights.append(
-                    f"📊 Last 7 days usage split: **{day_pct:.1f}%** during day, **{night_pct:.1f}%** at night"
-                )
-
-                # Cost efficiency
-                cost_per_kwh = last_7_metrics["Cost per kWh (€)"]
-                insights.append(f"💰 All-in cost per kWh (last 7 days): **€{cost_per_kwh:.4f}**")
-
-            if insights:
-                for insight in insights:
-                    st.info(insight)
-
-            # Download comparison data
-            csv = comparison_df.to_csv(index=False).encode("utf-8")
-            st.download_button(
-                "📥 Download Period Comparison CSV",
-                data=csv,
-                file_name=f"period_comparison_{datetime.now(UTC).strftime('%Y%m%d')}.csv",
-                mime="text/csv",
-            )
+            except ImportError:
+                st.error("📦 Please install scikit-learn: `pip install scikit-learn>=1.3.0`")
 
         else:
-            st.warning("Not enough data for period comparison analysis")
+            st.info("Need at least 24 hours of data for anomaly detection")
 
-    else:
-        st.info("Need at least 7 days of data for period comparison analysis")
+# ── Tab 4: Cost Optimization ──────────────────────────────────────────────────
+with tab4:
+    st.subheader("💰 Cost Optimization")
 
-# ── Tab 8: Raw Data ───────────────────────────────────────────────────────────
-with tab8:
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.subheader("Raw uploaded data")
-        st.dataframe(raw, width="stretch", hide_index=True)
-    with col_b:
-        st.subheader("Pivoted (wide) data")
-        st.dataframe(df, width="stretch", hide_index=True)
+    st.markdown("""
+    Optimize your energy costs through power factor correction and load management.
 
-    st.download_button(
-        "Download pivoted data as CSV",
-        data=df.to_csv(index=False).encode("utf-8"),
-        file_name="energy_pivoted.csv",
-        mime="text/csv",
-    )
+    ### Understanding Your Energy Costs
+
+    Your energy bill consists of three main components:
+
+    1. **Energy Charges** (€/kWh) - Pay for the actual electricity you consume
+    2. **Capacity Charges** (€/kVA) - Pay for your maximum contracted capacity (MIC)
+    3. **Network Charges** (DUoS/TUoS) - Pay for distribution and transmission infrastructure
+
+    ### Power Factor Impact
+
+    Low power factor increases your costs in two ways:
+    - Higher capacity charges (charged on kVA, not kW)
+    - Potential penalty charges if PF falls below 0.90
+
+    A power factor of 0.85 means you're paying for **18% more capacity** than you actually use!
+
+    """)
+
+    # Show current power factor status
+    if "Average PF" in df.columns:
+        current_pf = df["Average PF"].mean()
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric("Current Avg Power Factor", f"{current_pf:.3f}")
+        col2.metric("Target Power Factor", f"{pf_target:.2f}")
+
+        if current_pf < pf_target:
+            pf_gap = pf_target - current_pf
+            col3.metric("Gap to Target", f"{pf_gap:.3f}", delta="Needs improvement", delta_color="inverse")
+            st.warning(f"⚠️ Your average power factor ({current_pf:.3f}) is below the target ({pf_target}). Consider power factor correction.")
+        else:
+            col3.metric("Status", "✅ On Target", delta="Good", delta_color="normal")
+            st.success("✅ Your power factor meets the target. Continue monitoring to maintain performance.")
+
+    # Power Triangle visualization link
+    st.markdown("---")
+    st.markdown("### 🔺 Understanding Power Triangle")
+
+    st.info("""
+    The Power Triangle shows the relationship between:
+    - **kW** (Real Power) - Does actual work
+    - **kVAr** (Reactive Power) - Required for magnetic fields
+    - **kVA** (Apparent Power) - Total power from the grid
+
+    Visit the **Power Triangle page** for an interactive visualization and detailed explanation.
+    """)
+
+    # Note about future calculator
+    st.markdown("---")
+    st.markdown("### 🛠️ Cost Optimization Tools")
+
+    st.info("""
+    **Coming Soon:**
+    - Power Factor Correction Calculator - Calculate ROI for capacitor banks
+    - Load Shifting Optimizer - Identify opportunities to shift load to off-peak hours
+    - Demand Charge Predictor - Forecast monthly demand charges based on usage patterns
+
+    For now, review the **Efficiency & Power Quality** tab for current performance metrics.
+    """)
+
+    # Quick tips
+    with st.expander("💡 Quick Cost Saving Tips"):
+        st.markdown("""
+        ### Immediate Actions
+
+        1. **Power Factor Correction**
+           - Install capacitor banks to reduce reactive power
+           - Target: PF ≥ 0.95 for optimal savings
+           - Typical payback: 1-3 years
+
+        2. **Load Shifting**
+           - Move non-critical loads to off-peak hours (23:00-08:00)
+           - Savings: Up to €0.01/kWh on network charges
+           - Examples: Battery charging, heating systems, scheduled maintenance
+
+        3. **Demand Management**
+           - Monitor peak usage to stay below {demand_warning_pct}% of MIC ({MIC * demand_warning_pct / 100:.0f} kW)
+           - Stagger startup of large equipment
+           - Use demand limiting controllers for non-critical loads
+
+        4. **Energy Efficiency**
+           - Replace inefficient motors with high-efficiency models
+           - Optimize HVAC schedules
+           - Regular maintenance of refrigeration equipment
+           - LED lighting upgrades
+
+        ### Cost Breakdown
+
+        Based on your Industrial (LEU) tariff:
+        - Energy: €{INDUSTRIAL_LEU_TARIFF['energy_rate']:.6f}/kWh
+        - Network (Day): €{INDUSTRIAL_LEU_TARIFF['duos_day_rate']:.5f}/kWh
+        - Network (Night): €{INDUSTRIAL_LEU_TARIFF['duos_night_rate']:.5f}/kWh
+        - Night rate saves: €{(INDUSTRIAL_LEU_TARIFF['duos_day_rate'] - INDUSTRIAL_LEU_TARIFF['duos_night_rate']):.5f}/kWh
+
+        **Shifting 1,000 kWh/month from day to night saves €{(INDUSTRIAL_LEU_TARIFF['duos_day_rate'] - INDUSTRIAL_LEU_TARIFF['duos_night_rate']) * 1000:.2f}/month**
+        on network charges alone!
+        """)
+
+# ── Tab 5: Settings & Data ────────────────────────────────────────────────────
+with tab5:
+    st.subheader("🔧 Settings & Data")
+
+    # Tariff Configuration
+    st.markdown("### ⚙️ Tariff Configuration")
+
+    st.markdown(f"""
+    **Current Tariff:** Industrial (LEU)
+    **Contract End:** 31 Oct 2025
+    **Maximum Capacity:** {INDUSTRIAL_LEU_TARIFF['max_import_capacity_kva']} kVA
+    """)
+
+    with st.expander("📋 View Full Tariff Rates"):
+        st.markdown("#### Industrial (LEU) Tariff Details")
+
+        tariff_data = {
+            "Charge Type": [
+                "Energy Rate",
+                "DUoS Standing Charge",
+                "DUoS Capacity Charge",
+                "DUoS Peak Rate",
+                "DUoS Day Rate (Off-Peak)",
+                "DUoS Night Rate",
+                "Demand Network Capacity",
+                "TUoS Day Rate",
+                "TUoS Night Rate",
+                "Supplier Capacity Charge",
+                "Imperfections Charge",
+                "Market Operator Charge",
+                "PSO Levy",
+                "Electricity Tax",
+                "VAT",
+            ],
+            "Rate": [
+                f"€{INDUSTRIAL_LEU_TARIFF['energy_rate']}/kWh",
+                f"€{INDUSTRIAL_LEU_TARIFF['duos_standing_charge_monthly']:.2f}/month",
+                f"€{INDUSTRIAL_LEU_TARIFF['duos_capacity_charge_per_kva']}/kVA",
+                f"€{INDUSTRIAL_LEU_TARIFF.get('duos_peak_rate', 0.01513)}/kWh",
+                f"€{INDUSTRIAL_LEU_TARIFF['duos_day_rate']}/kWh",
+                f"€{INDUSTRIAL_LEU_TARIFF['duos_night_rate']}/kWh",
+                f"€{INDUSTRIAL_LEU_TARIFF['demand_network_capacity_per_mwh']}/MWh",
+                f"€{INDUSTRIAL_LEU_TARIFF['tuos_day_rate_per_mwh']}/MWh",
+                f"€{INDUSTRIAL_LEU_TARIFF['tuos_night_rate_per_mwh']}/MWh",
+                f"€{INDUSTRIAL_LEU_TARIFF['supplier_capacity_charge_monthly']:.2f}/month",
+                f"€{INDUSTRIAL_LEU_TARIFF['imperfections_charge']}/kWh",
+                f"€{INDUSTRIAL_LEU_TARIFF['market_operator_charge']}/kWh",
+                f"€{INDUSTRIAL_LEU_TARIFF['pso_levy_monthly']:.2f}/month",
+                f"€{INDUSTRIAL_LEU_TARIFF['electricity_tax']}/kWh",
+                f"{INDUSTRIAL_LEU_TARIFF['vat_rate']*100:.0f}%",
+            ],
+        }
+
+        tariff_df = pd.DataFrame(tariff_data)
+        st.dataframe(tariff_df, width="stretch", hide_index=True)
+
+        st.markdown("**Time Periods:**")
+        st.markdown("- **Day**: 08:00 - 23:00")
+        st.markdown("- **Night**: 23:00 - 08:00")
+        st.markdown("- **Peak**: 08:00-11:00, 17:00-20:00 (verify with supplier)")
+
+    # Data Download Section
+    st.markdown("---")
+    st.markdown("### 📥 Download Data")
+
+    st.info(f"Current dataset: {len(raw)} records | Date range: {start_date} to {end_date}")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.markdown("#### Raw Data")
+        st.caption("Original unpivoted data from DynamoDB")
+
+        if st.button("Preview Raw Data", key="preview_raw"):
+            st.dataframe(raw.head(100), width="stretch", hide_index=True)
+
+        csv_raw = raw.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            label="📥 Download Raw Data CSV",
+            data=csv_raw,
+            file_name=f"energy_raw_{start_date}_{end_date}.csv",
+            mime="text/csv",
+            key="download_raw",
+        )
+
+    with col2:
+        st.markdown("#### Pivoted Data")
+        st.caption("Wide format with kW, kVA, kVAr, PF columns")
+
+        if st.button("Preview Pivoted Data", key="preview_pivoted"):
+            st.dataframe(df.head(100), width="stretch", hide_index=True)
+
+        csv_pivoted = df.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            label="📥 Download Pivoted Data CSV",
+            data=csv_pivoted,
+            file_name=f"energy_pivoted_{start_date}_{end_date}.csv",
+            mime="text/csv",
+            key="download_pivoted",
+        )
+
+    # Data Info
+    st.markdown("---")
+    st.markdown("### ℹ️ Data Information")
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Total Records", f"{len(raw):,}")
+    col2.metric("Date Range", f"{(end_date - start_date).days + 1} days")
+    col3.metric("Metrics Tracked", f"{len([c for c in df.columns if c != 'timestamp'])}")
+
+    # Show column info
+    with st.expander("📊 Dataset Schema"):
+        st.markdown("**Pivoted Data Columns:**")
+        for col in df.columns:
+            st.markdown(f"- `{col}`")
