@@ -47,8 +47,7 @@ def init_oauth_client():
         except ValueError as e:
             logger.error(f"OAuth configuration error: {e}")
             st.error(f"❌ Configuration error: {e}")
-            st.info(
-                """
+            st.info("""
                 Please configure the following in your `.env` file:
                 ```
                 KEYCLOAK_SERVER_URL=https://lemur-10.cloud-iam.com/auth
@@ -56,8 +55,7 @@ def init_oauth_client():
                 KEYCLOAK_CLIENT_ID=your-client-id
                 KEYCLOAK_REDIRECT_URI=http://localhost:8501
                 ```
-                """
-            )
+                """)
             st.stop()
 
 
@@ -117,13 +115,11 @@ def handle_oauth_callback():
         except Exception as e:
             logger.error(f"Failed to decode state parameter: {e}")
             st.error("❌ Security error: Invalid state parameter")
-            st.warning(
-                """
+            st.warning("""
                 This OAuth callback appears to be from an older session or invalid format.
 
                 Click the button below to clear the URL and start fresh.
-                """
-            )
+                """)
             if st.button("🔄 Clear and Try Again", type="primary"):
                 # Clear query parameters
                 try:
@@ -195,6 +191,7 @@ def handle_oauth_callback():
 
             # Set cookie with user session data (expires in 60 minutes)
             import json
+
             session_data = {
                 "timestamp": datetime.now(UTC).timestamp(),
                 "email": st.session_state.user_email,
@@ -242,16 +239,14 @@ def handle_oauth_callback():
                 st.experimental_set_query_params()
 
             st.error(f"❌ Authentication failed: {e}")
-            st.info(
-                """
+            st.info("""
                 **Common causes:**
                 - Authorization code expired (codes are valid for 60 seconds)
                 - Code already used (each code can only be used once)
                 - Page was refreshed after authentication
 
-                Click the "Sign in with Keycloak" button below to try again.
-                """
-            )
+                Click the "Sign In" button below to try again.
+                """)
             st.stop()
 
 
@@ -270,6 +265,7 @@ def check_authentication():
             # Check if cookie has valid timestamp and hasn't expired
             try:
                 import json
+
                 # Try to parse as JSON (new format with user data)
                 try:
                     session_data = json.loads(auth_cookie)
@@ -315,17 +311,15 @@ def check_authentication():
 def login_page():
     """Display login page with redirect to Keycloak."""
     st.title("🔒 Energy Dashboard Login")
-    st.markdown("Sign in with Keycloak to access the dashboard")
+    st.markdown("Sign in to access the dashboard")
 
-    st.info(
-        """
+    st.info("""
         **You will be redirected to the Keycloak login page**
 
         ✓ Secure authentication via OAuth 2.0
         ✓ Your credentials never enter this application
         ✓ Industry-standard authentication protocol
-        """
-    )
+        """)
 
     try:
         # Generate authorization URL only once per session
@@ -343,7 +337,7 @@ def login_page():
 
         # Show the login button with JavaScript redirect (same tab)
         # st.link_button opens new tabs, so we use button + meta refresh
-        if st.button("🔐 Sign in with Keycloak", type="primary", use_container_width=True):
+        if st.button("🔐 Sign In", type="primary", use_container_width=True):
             # Use meta refresh to redirect in the same tab
             st.markdown(
                 f'<meta http-equiv="refresh" content="0; url={st.session_state.oauth_url}">',
@@ -371,23 +365,30 @@ def login_page():
 
 
 def logout():
-    """Logout user from Keycloak and clear session."""
+    """Logout user and clear local session (skip Keycloak redirect)."""
     username = st.session_state.get("username", "unknown")
     logger.info(f"Logout initiated for user: {username}")
 
-    # Get Keycloak logout URL (revokes tokens and returns redirect URL)
-    logout_url = None
+    # Revoke tokens in background (best effort, don't wait for response)
     try:
         oauth_client = st.session_state.oauth_client
-        # Pass id_token to logout for proper session termination
-        oauth_client.id_token = st.session_state.get("id_token")
-        logout_url = oauth_client.logout(
-            refresh_token=st.session_state.get("refresh_token"),
-            redirect_uri=oauth_client.redirect_uri  # Redirect back to app after logout
-        )
-        logger.info(f"Keycloak logout URL generated: {logout_url[:50]}...")
+        refresh_token = st.session_state.get("refresh_token")
+        if refresh_token:
+            import requests
+
+            data = {
+                "client_id": oauth_client.client_id,
+                "refresh_token": refresh_token,
+            }
+            # Fire and forget - don't wait for response
+            requests.post(
+                f"{oauth_client.server_url}/realms/{oauth_client.realm}/protocol/openid-connect/revoke",
+                data=data,
+                timeout=2,
+            )
+            logger.info("Token revocation request sent")
     except Exception as e:
-        logger.warning(f"Failed to get Keycloak logout URL (continuing anyway): {e}")
+        logger.warning(f"Token revocation failed (ignoring): {e}")
 
     # Clear session state
     st.session_state.authenticated = False
@@ -415,27 +416,10 @@ def logout():
     except Exception as e:
         logger.warning(f"Failed to delete auth cookie (ignoring): {e}")
 
-    logger.info(f"Session cleared and cookie deleted for user: {username}")
+    logger.info(f"Local session cleared for user: {username}")
 
-    # Redirect to Keycloak logout endpoint if available
-    if logout_url:
-        st.markdown(
-            f'<meta http-equiv="refresh" content="0; url={logout_url}">',
-            unsafe_allow_html=True,
-        )
-        st.markdown(
-            f"""
-            <script>
-                window.top.location.href = "{logout_url}";
-            </script>
-            """,
-            unsafe_allow_html=True,
-        )
-        st.info("Logging out from Keycloak...")
-        st.stop()
-    else:
-        # No Keycloak logout URL, just reload the app
-        st.rerun()
+    # Immediate redirect back to login page (no Keycloak prompt)
+    st.rerun()
 
 
 # Initialize OAuth client
@@ -521,7 +505,7 @@ if days_back == days_in_prev_month and start_date == first_day_of_prev_month:
     st.sidebar.success(f"📅 Loading full month: {month_name}")
 
 # Add a load data button to force refresh
-load_data = st.sidebar.button("🔄 Refresh Data", width='stretch', type="primary")
+load_data = st.sidebar.button("🔄 Refresh Data", width="stretch", type="primary")
 
 st.sidebar.markdown("---")
 st.sidebar.header("Configuration")
@@ -573,7 +557,7 @@ with st.sidebar.expander("📋 View Tariff Rates"):
     }
 
     tariff_df = pd.DataFrame(tariff_data)
-    st.dataframe(tariff_df, width='stretch', hide_index=True)
+    st.dataframe(tariff_df, width="stretch", hide_index=True)
 
     st.markdown("**Time Periods:**")
     st.markdown("- **Day**: 08:00 - 23:00")
@@ -785,7 +769,13 @@ with tab1:
         ("Max Demand kW", "Max Demand kW", "dash", 2, None),
     ]:
         if col in df.columns:
-            trace_config = {"x": df["timestamp"], "y": df[col], "name": display_name, "mode": "lines", "line": {"width": width, "dash": dash}}
+            trace_config = {
+                "x": df["timestamp"],
+                "y": df[col],
+                "name": display_name,
+                "mode": "lines",
+                "line": {"width": width, "dash": dash},
+            }
             if color:
                 trace_config["line"]["color"] = color
             fig.add_trace(go.Scatter(**trace_config))
@@ -847,12 +837,11 @@ with tab1:
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         hovermode="x unified",
     )
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Add explanation of metrics
     with st.expander("ℹ️ Understanding Power Metrics"):
-        st.markdown(
-            f"""
+        st.markdown(f"""
         ### Power Metrics Explained
 
         **kW Real Power** (blue line)
@@ -916,9 +905,7 @@ with tab1:
         - Power Factor ≥ 0.90 (minimize kVAr)
         - Peak kW < {demand_warning_pct}% of MIC ({MIC * demand_warning_pct / 100:.1f} kW)
         - Consistent load profile (avoid sudden spikes)
-        """
-        )
-
+        """)
 
     # Hourly Summary Table
     st.markdown("---")
@@ -1006,8 +993,13 @@ with tab1:
             # DUoS charges (prorated hourly from monthly)
             duos_standing = INDUSTRIAL_LEU_TARIFF["duos_standing_charge_monthly"] / 30 / 24
             duos_capacity = (
-                INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"] * INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]
-            ) / 30 / 24
+                (
+                    INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"]
+                    * INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]
+                )
+                / 30
+                / 24
+            )
 
             # DUoS energy charges based on time of day
             if is_day:
@@ -1112,7 +1104,7 @@ with tab1:
                     "Est Cost (€)": "€{:.2f}",
                 }
             ),
-            width='stretch',
+            width="stretch",
             hide_index=True,
         )
 
@@ -1339,7 +1331,7 @@ with tab1:
                 height=400,
             )
 
-            st.plotly_chart(fig_comparison, width='stretch')
+            st.plotly_chart(fig_comparison, width="stretch")
 
             # Insights
             st.markdown("### 💡 Key Insights")
@@ -1411,7 +1403,7 @@ with tab2:
             yaxis={"title": "Peak kW", "range": [0, MIC * 1.15], "dtick": 50},
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
-        st.plotly_chart(fig3, width='stretch')
+        st.plotly_chart(fig3, width="stretch")
 
         st.subheader("Demand as % of MIC over time")
         df["MIC %"] = (df["Total kW"] / MIC) * 100
@@ -1430,7 +1422,7 @@ with tab2:
             yaxis={"title": "% of MIC", "range": [0, 115], "dtick": 10},
             hovermode="x unified",
         )
-        st.plotly_chart(fig4, width='stretch')
+        st.plotly_chart(fig4, width="stretch")
     else:
         st.info("Total kW data not available.")
 
@@ -1537,7 +1529,7 @@ with tab3:
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
 
-        st.plotly_chart(fig_hourly, width='stretch')
+        st.plotly_chart(fig_hourly, width="stretch")
 
         # Show key insights
         peak_hour = hourly_avg.loc[hourly_avg["mean"].idxmax(), "hour"]
@@ -1591,7 +1583,7 @@ with tab3:
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
 
-        st.plotly_chart(fig_week, width='stretch')
+        st.plotly_chart(fig_week, width="stretch")
 
         # Comparison metrics
         weekday_avg = df_profile[~df_profile["is_weekend"]]["Total kW"].mean()
@@ -1632,7 +1624,7 @@ with tab3:
             height=400,
         )
 
-        st.plotly_chart(fig_daily, width='stretch')
+        st.plotly_chart(fig_daily, width="stretch")
 
         # 4. Load Distribution Throughout the Day
         st.markdown("---")
@@ -1699,7 +1691,7 @@ with tab3:
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
 
-        st.plotly_chart(fig_periods, width='stretch')
+        st.plotly_chart(fig_periods, width="stretch")
 
         # Insights
         st.markdown("### 💡 Load Pattern Insights")
@@ -1846,7 +1838,7 @@ with tab4:
                     margin={"t": 40, "b": 40},
                 )
 
-                st.plotly_chart(fig_eff, width='stretch')
+                st.plotly_chart(fig_eff, width="stretch")
 
                 # Show statistics
                 col1, col2, col3, col4 = st.columns(4)
@@ -1892,7 +1884,7 @@ with tab4:
                     height=300,
                 )
 
-                st.plotly_chart(fig_dist, width='stretch')
+                st.plotly_chart(fig_dist, width="stretch")
 
                 st.markdown("---")
 
@@ -2134,7 +2126,7 @@ with tab5:
                             xaxis_title="Date/Time", yaxis_title="Power (kW)", hovermode="x unified", height=500
                         )
 
-                        st.plotly_chart(fig_forecast, width='stretch')
+                        st.plotly_chart(fig_forecast, width="stretch")
 
                         # Daily forecast breakdown
                         st.markdown("### 📅 Daily Forecast Breakdown")
@@ -2150,7 +2142,7 @@ with tab5:
                             daily_forecast.style.background_gradient(
                                 subset=["Peak % of MIC"], cmap="RdYlGn_r", vmin=50, vmax=100
                             ),
-                            width='stretch',
+                            width="stretch",
                             hide_index=True,
                         )
 
@@ -2326,7 +2318,7 @@ with tab6:
                 xaxis_title="Date/Time", yaxis_title="Power (kW)", hovermode="closest", height=400
             )
 
-            st.plotly_chart(fig_anomaly, width='stretch')
+            st.plotly_chart(fig_anomaly, width="stretch")
 
             # Anomaly details
             if n_anomalies > 0:
@@ -2344,7 +2336,7 @@ with tab6:
 
                 st.dataframe(
                     anomaly_table.head(20).style.background_gradient(subset=["Total kW"], cmap="RdYlGn_r"),
-                    width='stretch',
+                    width="stretch",
                     hide_index=True,
                 )
 
@@ -2362,7 +2354,7 @@ with tab6:
                         labels={"x": "Hour of Day", "y": "Anomaly Count"},
                         title="Anomalies by Hour",
                     )
-                    st.plotly_chart(fig_hour, width='stretch')
+                    st.plotly_chart(fig_hour, width="stretch")
 
                 with col2:
                     # Day of week distribution
@@ -2374,7 +2366,7 @@ with tab6:
                         labels={"x": "Day of Week", "y": "Anomaly Count"},
                         title="Anomalies by Day of Week",
                     )
-                    st.plotly_chart(fig_dow, width='stretch')
+                    st.plotly_chart(fig_dow, width="stretch")
 
                 # Insights
                 st.markdown("### 💡 Insights")
@@ -2667,7 +2659,7 @@ with tab7:
                         "Cost per kWh (€)": "€{:.4f}",
                     }
                 ),
-                width='stretch',
+                width="stretch",
                 hide_index=True,
             )
 
@@ -2693,7 +2685,7 @@ with tab7:
                 height=400,
             )
 
-            st.plotly_chart(fig_comparison, width='stretch')
+            st.plotly_chart(fig_comparison, width="stretch")
 
             # Cost comparison visualization
             st.markdown("### 💰 Cost Comparison")
@@ -2720,7 +2712,7 @@ with tab7:
                 height=400,
             )
 
-            st.plotly_chart(fig_cost, width='stretch')
+            st.plotly_chart(fig_cost, width="stretch")
 
             # Insights
             st.markdown("### 💡 Period Insights")
@@ -2799,10 +2791,10 @@ with tab8:
     col_a, col_b = st.columns(2)
     with col_a:
         st.subheader("Raw uploaded data")
-        st.dataframe(raw, width='stretch', hide_index=True)
+        st.dataframe(raw, width="stretch", hide_index=True)
     with col_b:
         st.subheader("Pivoted (wide) data")
-        st.dataframe(df, width='stretch', hide_index=True)
+        st.dataframe(df, width="stretch", hide_index=True)
 
     st.download_button(
         "Download pivoted data as CSV",
