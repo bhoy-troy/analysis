@@ -750,3 +750,33 @@ def calculate_monthly_capacity_savings(kva_before: float, kva_after: float, tari
     monthly_savings = kva_reduction * tariff["duos_capacity_charge_per_kva"]
 
     return monthly_savings
+
+
+def calculate_annual_capacity_savings(kva_before: float, kva_after: float, tariff: dict) -> float | None:
+    """
+    Calculate annual € savings from reduced kVA capacity charges.
+
+    Simple wrapper: monthly savings × 12
+
+    Args:
+        kva_before: Apparent power before correction (kVA)
+        kva_after: Apparent power after correction (kVA)
+        tariff: Tariff dict (e.g., INDUSTRIAL_LEU_TARIFF)
+
+    Returns:
+        Annual savings in euros, or None if invalid
+
+    Example:
+        >>> from utils.tariffs import INDUSTRIAL_LEU_TARIFF
+        >>> calculate_annual_capacity_savings(428, 315, INDUSTRIAL_LEU_TARIFF)
+        3925.32  # Save €3,925/year
+    """
+    # Calculate monthly savings
+    monthly_savings = calculate_monthly_capacity_savings(kva_before, kva_after, tariff)
+
+    # Return None if monthly calculation failed
+    if monthly_savings is None:
+        return None
+
+    # Return annual (monthly × 12)
+    return monthly_savings * 12
