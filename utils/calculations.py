@@ -780,3 +780,100 @@ def calculate_annual_capacity_savings(kva_before: float, kva_after: float, tarif
 
     # Return annual (monthly × 12)
     return monthly_savings * 12
+
+
+def calculate_optimal_pf_target(
+    kw: float, pf_current: float, tariff: dict, min_pf: float = 0.90, max_pf: float = 0.99
+) -> dict | None:
+    """
+    Find optimal target PF that maximizes savings per kVAr.
+
+    Iterates through PF range (0.90 to 0.99 in 0.01 steps) and
+    calculates savings-to-kVAr ratio to find the sweet spot.
+
+    Args:
+        kw: Real power in kilowatts
+        pf_current: Current power factor (0 to 1.0)
+        tariff: Tariff dict
+        min_pf: Minimum target PF to consider (default 0.90)
+        max_pf: Maximum target PF to consider (default 0.99)
+
+    Returns:
+        Dict with optimal solution, or None if invalid:
+        {
+            'optimal_pf': 0.95,
+            'kvar_required': 204.08,
+            'annual_savings': 3925.32,
+            'savings_per_kvar': 19.23
+        }
+
+    Example:
+        >>> from utils.tariffs import INDUSTRIAL_LEU_TARIFF
+        >>> result = calculate_optimal_pf_target(300, 0.7, INDUSTRIAL_LEU_TARIFF)
+        >>> result['optimal_pf']
+        0.95  # Target 0.95 for best ROI
+    """
+    # Validate inputs
+    if kw < 0:
+        return None
+
+    if pf_current <= 0 or pf_current > 1.0:
+        return None
+
+    if min_pf <= 0 or min_pf > 1.0 or max_pf <= 0 or max_pf > 1.0:
+        return None
+
+    if min_pf > max_pf:
+        return None
+
+    # Check tariff has required field
+    if "duos_capacity_charge_per_kva" not in tariff:
+        return None
+
+    # Initialize best result
+    best_pf = None
+    best_kvar = None
+    best_savings = None
+    best_ratio = -1  # Savings per kVAr
+
+    # Search through PF range in 0.01 steps
+    pf_candidate = min_pf
+    while pf_candidate <= max_pf:
+        # Round to avoid floating point precision issues
+        pf_candidate = round(pf_candidate, 2)
+
+        # Calculate kVAr required
+        kvar_required = calculate_capacitor_kvar_required(kw, pf_current, pf_candidate)
+
+        if kvar_required is not None and kvar_required > 0:
+            # Calculate kVA before and after
+            kva_before = kw / pf_current
+            kva_after = kw / pf_candidate
+
+            # Calculate annual savings
+            annual_savings = calculate_annual_capacity_savings(kva_before, kva_after, tariff)
+
+            if annual_savings is not None and annual_savings > 0:
+                # Calculate savings per kVAr ratio
+                ratio = annual_savings / kvar_required
+
+                # Update best if this ratio is better
+                if ratio > best_ratio:
+                    best_ratio = ratio
+                    best_pf = pf_candidate
+                    best_kvar = kvar_required
+                    best_savings = annual_savings
+
+        # Increment by 0.01
+        pf_candidate += 0.01
+
+    # Return None if no valid solution found
+    if best_pf is None:
+        return None
+
+    return {
+        "optimal_pf": best_pf,
+        "kvar_required": best_kvar,
+        "annual_savings": best_savings,
+        "savings_per_kvar": best_ratio,
+    }

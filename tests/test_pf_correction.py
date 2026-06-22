@@ -9,6 +9,7 @@ from utils.calculations import (
     calculate_capacitor_kvar_required,
     calculate_kva_reduction,
     calculate_monthly_capacity_savings,
+    calculate_optimal_pf_target,
 )
 from utils.tariffs import INDUSTRIAL_LEU_TARIFF
 
@@ -149,4 +150,50 @@ def test_calculate_annual_capacity_savings_invalid_tariff():
     """Test with invalid tariff (should return None)"""
     invalid_tariff = {"name": "Test"}
     result = calculate_annual_capacity_savings(428, 315, invalid_tariff)
+    assert result is None
+
+
+def test_calculate_optimal_pf_target_default_range():
+    """Test optimal PF finder with default range (0.90-0.99)"""
+    result = calculate_optimal_pf_target(300, 0.7, INDUSTRIAL_LEU_TARIFF)
+
+    assert result is not None
+    assert 0.90 <= result["optimal_pf"] <= 0.99
+    assert result["kvar_required"] > 0
+    assert result["annual_savings"] > 0
+    assert result["savings_per_kvar"] > 0
+
+
+def test_calculate_optimal_pf_target_custom_range():
+    """Test optimal PF with custom search range"""
+    result = calculate_optimal_pf_target(300, 0.7, INDUSTRIAL_LEU_TARIFF, min_pf=0.92, max_pf=0.96)
+
+    assert 0.92 <= result["optimal_pf"] <= 0.96
+
+
+def test_calculate_optimal_pf_target_already_optimal():
+    """Test when current PF is within search range (no improvement possible)"""
+    result = calculate_optimal_pf_target(300, 0.95, INDUSTRIAL_LEU_TARIFF, min_pf=0.90, max_pf=0.96)
+
+    # Should return target that gives zero or minimal kVAr
+    assert result["optimal_pf"] >= 0.95
+    assert result["kvar_required"] >= 0
+
+
+def test_calculate_optimal_pf_target_invalid_inputs():
+    """Test with invalid inputs"""
+    # Negative kW
+    assert calculate_optimal_pf_target(-100, 0.7, INDUSTRIAL_LEU_TARIFF) is None
+
+    # Invalid PF
+    assert calculate_optimal_pf_target(300, 1.5, INDUSTRIAL_LEU_TARIFF) is None
+
+    # Invalid range (min > max)
+    assert calculate_optimal_pf_target(300, 0.7, INDUSTRIAL_LEU_TARIFF, min_pf=0.95, max_pf=0.90) is None
+
+
+def test_calculate_optimal_pf_target_missing_tariff_field():
+    """Test with invalid tariff"""
+    invalid_tariff = {"name": "Test"}
+    result = calculate_optimal_pf_target(300, 0.7, invalid_tariff)
     assert result is None
