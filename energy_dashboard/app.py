@@ -2383,6 +2383,84 @@ with tab2:
             - Useful for spotting weekly patterns, holidays, or unusual days
             """)
 
+        # Load Duration Curve
+        st.markdown("---")
+        st.markdown("### 📊 Load Duration Curve")
+        st.markdown("Shows what percentage of time the facility operates at each power level.")
+
+        # Sort kW values in descending order
+        kw_sorted = df["Total kW"].sort_values(ascending=False).reset_index(drop=True)
+        kw_sorted_pct = (kw_sorted.index / len(kw_sorted)) * 100
+
+        fig_duration = go.Figure()
+
+        fig_duration.add_trace(
+            go.Scatter(
+                x=kw_sorted_pct,
+                y=kw_sorted,
+                name="Load",
+                fill="tozeroy",
+                line={"color": "#3B82F6", "width": 2},
+            )
+        )
+
+        # Add MIC line
+        fig_duration.add_hline(
+            y=MIC,
+            line_dash="dash",
+            line_color="red",
+            annotation_text=f"MIC ({MIC} kW)",
+            annotation_position="right",
+        )
+
+        # Add quartile markers
+        q1 = kw_sorted.quantile(0.75)  # 25% of time above this
+        q2 = kw_sorted.quantile(0.50)  # 50% of time above this (median)
+        q3 = kw_sorted.quantile(0.25)  # 75% of time above this
+
+        fig_duration.add_hline(y=q1, line_dash="dot", line_color="gray", opacity=0.5)
+        fig_duration.add_hline(y=q2, line_dash="dot", line_color="gray", opacity=0.5)
+        fig_duration.add_hline(y=q3, line_dash="dot", line_color="gray", opacity=0.5)
+
+        fig_duration.update_layout(
+            xaxis={"title": "Percent of Time (%)", "range": [0, 100]},
+            yaxis={"title": "Power (kW)"},
+            height=400,
+            hovermode="closest",
+        )
+
+        st.plotly_chart(fig_duration, use_container_width=True)
+
+        # Show key metrics
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.metric("Peak Load", f"{kw_sorted.max():.1f} kW")
+        with col2:
+            st.metric("75th %ile", f"{q1:.1f} kW", help="25% of time above this level")
+        with col3:
+            st.metric("Median Load", f"{q2:.1f} kW", help="50% of time above this level")
+        with col4:
+            st.metric("Base Load", f"{kw_sorted.min():.1f} kW")
+
+        with st.expander("ℹ️ Understanding Load Duration Curve"):
+            st.markdown("""
+            **What it shows:**
+            - Horizontal axis: Percentage of time (0-100%)
+            - Vertical axis: Power consumption (kW)
+            - Curve shows how much time is spent at each power level
+
+            **How to read it:**
+            - **Left side** (0-25%): Peak loads - occurs rarely
+            - **Middle** (25-75%): Intermediate loads - normal operation
+            - **Right side** (75-100%): Base load - always running
+
+            **Key insights:**
+            - Steep curve = highly variable load
+            - Flat curve = stable/constant load
+            - Area under curve ≈ total energy consumed
+            - Points above MIC line = times exceeding capacity
+            """)
+
     else:
         st.info("Total kW data not available.")
 
