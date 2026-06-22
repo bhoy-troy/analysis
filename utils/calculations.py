@@ -579,12 +579,12 @@ def verify_power_readings_df(
     result = df.copy()
 
     # Calculate expected values
-    result["calculated_kva"] = result.apply(lambda row: calculate_kva_from_kw_kvar(row[kw_col], row[kvar_col]), axis=1)
+    result["calculated_kva"] = result.apply(lambda row: calculate_kva_from_kw_kvar(row[kw_col], row[kvar_col]), axis=1)  # type: ignore[call-overload]
 
-    result["calculated_pf"] = result.apply(lambda row: calculate_pf_from_kw_kva(row[kw_col], row[kva_col]), axis=1)
+    result["calculated_pf"] = result.apply(lambda row: calculate_pf_from_kw_kva(row[kw_col], row[kva_col]), axis=1)  # type: ignore[call-overload]
 
     # Calculate deviations
-    result["kva_deviation_pct"] = result.apply(
+    result["kva_deviation_pct"] = result.apply(  # type: ignore[call-overload]
         lambda row: (
             abs(row["calculated_kva"] - row[kva_col]) / row[kva_col] * 100
             if row["calculated_kva"] is not None and row[kva_col] != 0
@@ -593,7 +593,7 @@ def verify_power_readings_df(
         axis=1,
     )
 
-    result["pf_deviation_pct"] = result.apply(
+    result["pf_deviation_pct"] = result.apply(  # type: ignore[call-overload]
         lambda row: (
             abs(row["calculated_pf"] - row[pf_col]) / row[pf_col] * 100
             if row["calculated_pf"] is not None and row[pf_col] != 0
@@ -749,7 +749,7 @@ def calculate_monthly_capacity_savings(kva_before: float, kva_after: float, tari
     # Calculate monthly savings
     monthly_savings = kva_reduction * tariff["duos_capacity_charge_per_kva"]
 
-    return monthly_savings
+    return float(monthly_savings)
 
 
 def calculate_annual_capacity_savings(kva_before: float, kva_after: float, tariff: dict) -> float | None:
@@ -834,7 +834,7 @@ def calculate_optimal_pf_target(
     best_pf = None
     best_kvar = None
     best_savings = None
-    best_ratio = -1  # Savings per kVAr
+    best_ratio = -1.0  # Savings per kVAr
 
     # Search through PF range in 0.01 steps
     pf_candidate = min_pf
@@ -859,7 +859,7 @@ def calculate_optimal_pf_target(
 
                 # Update best if this ratio is better
                 if ratio > best_ratio:
-                    best_ratio = ratio
+                    best_ratio = float(ratio)
                     best_pf = pf_candidate
                     best_kvar = kvar_required
                     best_savings = annual_savings
@@ -931,7 +931,7 @@ def calculate_pf_correction_savings_df(
     result = df.copy()
 
     # Calculate kVAr required
-    result["kvar_required"] = result.apply(
+    result["kvar_required"] = result.apply(  # type: ignore[call-overload]
         lambda row: (
             calculate_capacitor_kvar_required(row[kw_col], row[pf_col], pf_target)
             if pd.notna(row[kw_col]) and pd.notna(row[pf_col])
@@ -941,7 +941,7 @@ def calculate_pf_correction_savings_df(
     )
 
     # Calculate kVA before correction
-    result["kva_before"] = result.apply(
+    result["kva_before"] = result.apply(  # type: ignore[call-overload]
         lambda row: (
             row[kw_col] / row[pf_col] if pd.notna(row[kw_col]) and pd.notna(row[pf_col]) and row[pf_col] > 0 else None
         ),
@@ -950,7 +950,7 @@ def calculate_pf_correction_savings_df(
 
     # Calculate kVA after correction
     # If kvar_required is 0 or None, no correction needed, so kVA stays the same
-    result["kva_after"] = result.apply(
+    result["kva_after"] = result.apply(  # type: ignore[call-overload]
         lambda row: (
             row["kva_before"]
             if pd.notna(row["kvar_required"]) and row["kvar_required"] == 0
@@ -960,7 +960,7 @@ def calculate_pf_correction_savings_df(
     )
 
     # Calculate kVA reduction
-    result["kva_reduction"] = result.apply(
+    result["kva_reduction"] = result.apply(  # type: ignore[call-overload]
         lambda row: (
             calculate_kva_reduction(row[kw_col], row[pf_col], pf_target)
             if pd.notna(row[kw_col]) and pd.notna(row[pf_col])
@@ -970,7 +970,7 @@ def calculate_pf_correction_savings_df(
     )
 
     # Calculate monthly savings
-    result["monthly_savings_eur"] = result.apply(
+    result["monthly_savings_eur"] = result.apply(  # type: ignore[call-overload]
         lambda row: (
             calculate_monthly_capacity_savings(row["kva_before"], row["kva_after"], tariff)
             if pd.notna(row["kva_before"]) and pd.notna(row["kva_after"])
@@ -980,7 +980,7 @@ def calculate_pf_correction_savings_df(
     )
 
     # Calculate annual savings
-    result["annual_savings_eur"] = result.apply(
+    result["annual_savings_eur"] = result.apply(  # type: ignore[call-overload]
         lambda row: row["monthly_savings_eur"] * 12 if pd.notna(row["monthly_savings_eur"]) else None, axis=1
     )
 

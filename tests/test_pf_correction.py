@@ -278,3 +278,62 @@ def test_calculate_pf_correction_savings_df_already_good_pf():
     # Should have zero kVAr and savings
     assert (result["kvar_required"] == 0).all()
     assert (result["annual_savings_eur"] == 0).all()
+
+
+def test_integration_full_workflow():
+    """Test complete workflow: find optimal PF, size capacitor, calculate savings"""
+    from utils.tariffs import INDUSTRIAL_LEU_TARIFF
+
+    # Scenario: 300kW load at 0.7 PF
+    kw = 300
+    pf_current = 0.7
+
+    # Step 1: Find optimal target PF
+    optimal = calculate_optimal_pf_target(kw, pf_current, INDUSTRIAL_LEU_TARIFF)
+    assert optimal is not None
+
+    # Step 2: Use optimal PF to size capacitor
+    kvar_needed = calculate_capacitor_kvar_required(kw, pf_current, optimal["optimal_pf"])
+    assert kvar_needed == pytest.approx(optimal["kvar_required"], rel=1e-2)
+
+    # Step 3: Calculate kVA reduction
+    kva_reduction = calculate_kva_reduction(kw, pf_current, optimal["optimal_pf"])
+    assert kva_reduction > 0
+
+    # Step 4: Calculate savings
+    kva_before = kw / pf_current
+    kva_after = kw / optimal["optimal_pf"]
+    annual_savings = calculate_annual_capacity_savings(kva_before, kva_after, INDUSTRIAL_LEU_TARIFF)
+    assert annual_savings == pytest.approx(optimal["annual_savings"], rel=1e-2)
+
+
+def test_integration_dataframe_workflow():
+    """Test DataFrame workflow with real-world scenario"""
+    from utils.tariffs import INDUSTRIAL_LEU_TARIFF
+
+    # Create dataset with varying loads and PF
+    df = pd.DataFrame(
+        {
+            "Total kW": [250, 300, 350, 400, 300],
+            "Average PF": [0.65, 0.70, 0.75, 0.80, 0.85],
+        }
+    )
+
+    # Calculate correction potential
+    result = calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95)
+
+    # All rows should have valid results
+    assert result["kvar_required"].notna().all()
+    assert result["annual_savings_eur"].notna().all()
+
+    # Worse PF should require more correction (same kW: row 1 vs row 4)
+    # Row 1: 300kW @ 0.70 PF, Row 4: 300kW @ 0.85 PF
+    assert result.iloc[1]["kvar_required"] > result.iloc[4]["kvar_required"]
+
+    # Higher kW with worse PF should require more correction
+    # Row 3: 400kW @ 0.80 PF should need more than Row 4: 300kW @ 0.85 PF
+    assert result.iloc[3]["kvar_required"] > result.iloc[4]["kvar_required"]
+
+    # Total annual savings should be sum of all rows
+    total_annual = result["annual_savings_eur"].sum()
+    assert total_annual > 0
