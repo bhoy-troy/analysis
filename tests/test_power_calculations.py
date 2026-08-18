@@ -231,44 +231,44 @@ def test_is_power_triangle_valid_perfect_3_4_5():
     """Test with perfect 3-4-5 triangle"""
     valid, details = is_power_triangle_valid(300, 400, 500, tolerance=0.02)
     assert valid is True
-    assert details['calculated_kva'] == pytest.approx(500.0, rel=1e-9)
-    assert details['meter_kva'] == 500
-    assert details['deviation_pct'] == pytest.approx(0.0, abs=0.01)
-    assert details['within_tolerance'] is True
+    assert details["calculated_kva"] == pytest.approx(500.0, rel=1e-9)
+    assert details["meter_kva"] == 500
+    assert details["deviation_pct"] == pytest.approx(0.0, abs=0.01)
+    assert details["within_tolerance"] is True
 
 
 def test_is_power_triangle_valid_within_tolerance():
     """Test with 1% deviation (within 2% tolerance)"""
     valid, details = is_power_triangle_valid(300, 400, 505, tolerance=0.02)
     assert valid is True
-    assert details['calculated_kva'] == pytest.approx(500.0, rel=1e-9)
-    assert details['meter_kva'] == 505
-    assert details['deviation_pct'] == pytest.approx(1.0, abs=0.1)
-    assert details['within_tolerance'] is True
+    assert details["calculated_kva"] == pytest.approx(500.0, rel=1e-9)
+    assert details["meter_kva"] == 505
+    assert details["deviation_pct"] == pytest.approx(1.0, abs=0.1)
+    assert details["within_tolerance"] is True
 
 
 def test_is_power_triangle_valid_outside_tolerance():
     """Test with 5% deviation (outside 2% tolerance)"""
     valid, details = is_power_triangle_valid(300, 400, 525, tolerance=0.02)
     assert valid is False
-    assert details['calculated_kva'] == pytest.approx(500.0, rel=1e-9)
-    assert details['meter_kva'] == 525
-    assert details['deviation_pct'] == pytest.approx(4.76, abs=0.1)
-    assert details['within_tolerance'] is False
+    assert details["calculated_kva"] == pytest.approx(500.0, rel=1e-9)
+    assert details["meter_kva"] == 525
+    assert details["deviation_pct"] == pytest.approx(4.76, abs=0.1)
+    assert details["within_tolerance"] is False
 
 
 def test_is_power_triangle_valid_perfect_pf():
     """Test with PF = 1.0 (zero reactive power)"""
     valid, details = is_power_triangle_valid(100, 0, 100, tolerance=0.02)
     assert valid is True
-    assert details['deviation_pct'] == pytest.approx(0.0, abs=0.01)
+    assert details["deviation_pct"] == pytest.approx(0.0, abs=0.01)
 
 
 def test_is_power_triangle_valid_tight_tolerance():
     """Test with very tight tolerance (0.5%)"""
     valid, details = is_power_triangle_valid(300, 400, 503, tolerance=0.005)
     assert valid is False
-    assert details['deviation_pct'] == pytest.approx(0.6, abs=0.1)
+    assert details["deviation_pct"] == pytest.approx(0.6, abs=0.1)
 
 
 def test_verify_power_readings_df_all_valid():
