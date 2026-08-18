@@ -42,13 +42,13 @@ fig = px.histogram(
     cabinet_df, x="temperature_celsius", nbins=50, title=f"Temperature Distribution - {selected_cabinet}"
 )
 fig.update_layout(xaxis_title="Temperature (°C)", yaxis_title="Count")
-st.plotly_chart(fig, width='stretch')
+st.plotly_chart(fig, width="stretch")
 
 # Daily temperature summary
 st.subheader("Daily Statistics")
 daily_stats = cabinet_df.groupby("date")["temperature_celsius"].agg(["count", "mean", "min", "max", "std"]).round(2)
 daily_stats.columns = ["Readings", "Avg Temp", "Min Temp", "Max Temp", "Std Dev"]
-st.dataframe(daily_stats, width='stretch')
+st.dataframe(daily_stats, width="stretch")
 
 # Download daily stats
 csv = daily_stats.to_csv()

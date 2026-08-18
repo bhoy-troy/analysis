@@ -51,25 +51,25 @@ if len(cycles_df) > 0:
     cycles_per_day = cycles_df.groupby("date").size().reset_index(name="cycle_count")
     fig = px.bar(cycles_per_day, x="date", y="cycle_count", title="Number of Cooling Cycles per Day")
     fig.update_layout(xaxis_title="Date", yaxis_title="Number of Cycles")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Cycles per week
     st.subheader("Cycles per Week")
     cycles_per_week = cycles_df.groupby("week").size().reset_index(name="cycle_count")
-    st.dataframe(cycles_per_week, width='stretch')
+    st.dataframe(cycles_per_week, width="stretch")
 
     # Cycle duration distribution
     st.subheader("Cycle Duration Distribution")
     fig = px.histogram(cycles_df, x="duration_minutes", nbins=30, title="Distribution of Cycle Durations")
     fig.update_layout(xaxis_title="Duration (minutes)", yaxis_title="Count")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Detailed cycle data
     st.subheader("Detailed Cycle Data")
     display_cycles = cycles_df.copy()
     display_cycles["start_time"] = pd.to_datetime(display_cycles["start_time"])
     display_cycles["end_time"] = pd.to_datetime(display_cycles["end_time"])
-    st.dataframe(display_cycles, width='stretch')
+    st.dataframe(display_cycles, width="stretch")
 
     # Export
     csv = cycles_df.to_csv(index=False)

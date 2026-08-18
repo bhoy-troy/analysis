@@ -91,7 +91,7 @@ if len(selected_for_comparison) >= 2:
                 "Temp Drift": "{:.2f}",
             }
         ),
-        width='stretch',
+        width="stretch",
     )
 
     # Health score comparison
@@ -107,7 +107,7 @@ if len(selected_for_comparison) >= 2:
     )
     fig.add_hline(y=75, line_dash="dash", line_color="orange", annotation_text="Good")
     fig.add_hline(y=90, line_dash="dash", line_color="green", annotation_text="Excellent")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Temperature stability comparison
     st.subheader("Temperature Stability")
@@ -119,7 +119,7 @@ if len(selected_for_comparison) >= 2:
         color="Temp Std Dev",
         color_continuous_scale="Reds",
     )
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Compliance comparison
     st.subheader("Time-in-Range Compliance")
@@ -133,7 +133,7 @@ if len(selected_for_comparison) >= 2:
         range_color=[0, 100],
     )
     fig.add_hline(y=95, line_dash="dash", line_color="green", annotation_text="Target")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Identify best and worst performers
     st.subheader("Performance Rankings")
@@ -158,7 +158,7 @@ if len(selected_for_comparison) >= 2:
 
     if len(drifting) > 0:
         st.warning(f"⚠️ {len(drifting)} cabinet(s) showing significant temperature drift:")
-        st.dataframe(drifting[["Cabinet", "Temp Drift"]], width='stretch')
+        st.dataframe(drifting[["Cabinet", "Temp Drift"]], width="stretch")
     else:
         st.success("✅ No cabinets showing significant temperature drift")
 

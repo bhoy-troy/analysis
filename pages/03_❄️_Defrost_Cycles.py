@@ -52,12 +52,12 @@ if len(defrost_df) > 0:
     defrost_per_day = defrost_df.groupby("date").size().reset_index(name="defrost_count")
     fig = px.bar(defrost_per_day, x="date", y="defrost_count", title="Number of Defrost Cycles per Day")
     fig.update_layout(xaxis_title="Date", yaxis_title="Number of Defrost Cycles")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Defrost cycles per week
     st.subheader("Defrost Cycles per Week")
     defrost_per_week = defrost_df.groupby("week").size().reset_index(name="defrost_count")
-    st.dataframe(defrost_per_week, width='stretch')
+    st.dataframe(defrost_per_week, width="stretch")
 
     # Defrost duration over time
     st.subheader("Defrost Duration Over Time")
@@ -71,7 +71,7 @@ if len(defrost_df) > 0:
         title="Defrost Duration and Peak Temperature Over Time",
     )
     fig.update_layout(xaxis_title="Time", yaxis_title="Duration (minutes)")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Recovery Time Analysis
     st.subheader("Defrost Recovery Analysis")
@@ -101,10 +101,10 @@ if len(defrost_df) > 0:
         )
         fig.add_hline(y=40, line_dash="dash", line_color="orange", annotation_text="Warning")
         fig.add_hline(y=60, line_dash="dash", line_color="red", annotation_text="Critical")
-        st.plotly_chart(fig, width='stretch')
+        st.plotly_chart(fig, width="stretch")
 
         with st.expander("View Detailed Recovery Data"):
-            st.dataframe(recovery_display, width='stretch')
+            st.dataframe(recovery_display, width="stretch")
     else:
         st.info("No recovery data available - defrost cycles may not have completed.")
 
@@ -113,7 +113,7 @@ if len(defrost_df) > 0:
     display_defrost = defrost_df.copy()
     display_defrost["start_time"] = pd.to_datetime(display_defrost["start_time"])
     display_defrost["end_time"] = pd.to_datetime(display_defrost["end_time"])
-    st.dataframe(display_defrost, width='stretch')
+    st.dataframe(display_defrost, width="stretch")
 
     # Export
     csv = defrost_df.to_csv(index=False)

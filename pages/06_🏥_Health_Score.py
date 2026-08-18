@@ -157,7 +157,7 @@ fig = px.bar(
     range_color=[0, 100],
 )
 fig.update_layout(xaxis_range=[0, 100])
-st.plotly_chart(fig, width='stretch')
+st.plotly_chart(fig, width="stretch")
 
 # Recovery time analysis
 st.subheader("Defrost Recovery Analysis")
@@ -199,7 +199,7 @@ if len(defrost_df) > 0:
             )
             fig.add_hline(y=40, line_dash="dash", line_color="orange", annotation_text="Warning Threshold")
             fig.add_hline(y=60, line_dash="dash", line_color="red", annotation_text="Critical Threshold")
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, width="stretch")
     else:
         st.info("No recovery data available.")
 else:

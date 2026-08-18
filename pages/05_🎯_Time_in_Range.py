@@ -75,7 +75,7 @@ fig = go.Figure(
     ]
 )
 fig.update_layout(title="Time-in-Range Distribution")
-st.plotly_chart(fig, width='stretch')
+st.plotly_chart(fig, width="stretch")
 
 # Daily compliance
 st.subheader("Daily Compliance Analysis")
@@ -101,7 +101,7 @@ fig = px.bar(
 )
 fig.update_layout(xaxis_title="Date", yaxis_title="Compliance %", yaxis_range=[0, 105])
 fig.add_hline(y=95, line_dash="dash", line_color="green", annotation_text="95% Target")
-st.plotly_chart(fig, width='stretch')
+st.plotly_chart(fig, width="stretch")
 
 # Compliance summary
 avg_compliance = daily_compliance["compliance_pct"].mean()

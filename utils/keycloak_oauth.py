@@ -5,12 +5,15 @@ Redirects users to Keycloak login page instead of embedding credentials in the a
 
 import base64
 import hashlib
+import logging
 import os
 import secrets
 from typing import Dict, Optional
 from urllib.parse import urlencode
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 
 class KeycloakOAuth:
@@ -161,8 +164,6 @@ class KeycloakOAuth:
         Raises:
             Exception: If token exchange fails
         """
-        import logging
-        logger = logging.getLogger(__name__)
 
         data = {
             "grant_type": "authorization_code",
@@ -205,7 +206,7 @@ class KeycloakOAuth:
             logger.error(f"Token exchange error: {str(e)}")
             raise Exception(f"Token exchange failed: {str(e)}")
 
-    def refresh_access_token(self, refresh_token: str) -> Dict[str, str]:
+    def refresh_access_token(self, refresh_token: str) -> dict[str, str]:
         """
         Refresh the access token using refresh token.
 
@@ -259,6 +260,7 @@ class KeycloakOAuth:
             Exception: If request fails
         """
         import logging
+
         logger = logging.getLogger(__name__)
 
         token = access_token or self.access_token

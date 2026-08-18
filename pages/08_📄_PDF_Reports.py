@@ -40,7 +40,7 @@ with tab1:
 
         cabinet_df = df[df["cabinet"] == selected_cabinet]
 
-        if st.button("🔄 Generate PDF Report", key="single", width='stretch'):
+        if st.button("🔄 Generate PDF Report", key="single", width="stretch"):
             with st.spinner("Generating comprehensive PDF report..."):
                 try:
                     pdf_buffer = pdf_module.generate_pdf_report(selected_cabinet, cabinet_df, is_freezer)
@@ -51,7 +51,7 @@ with tab1:
                         data=pdf_buffer,
                         file_name=f"{selected_cabinet}_analysis_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
                         mime="application/pdf",
-                        width='stretch',
+                        width="stretch",
                     )
                 except Exception as e:
                     st.error(f"Error generating PDF: {str(e)}")
@@ -79,7 +79,7 @@ with tab2:
     if comparison_type != "Custom Selection":
         st.info(f"📊 {len(multi_cabinets)} cabinets selected")
 
-    if st.button("📊 Generate Comparison PDF", key="multi", width='stretch'):
+    if st.button("📊 Generate Comparison PDF", key="multi", width="stretch"):
         if len(multi_cabinets) >= 2:
             with st.spinner(f"Generating comparison report for {len(multi_cabinets)} cabinets..."):
                 try:
@@ -91,7 +91,7 @@ with tab2:
                         data=pdf_buffer,
                         file_name=f"multi_cabinet_comparison_{comparison_type.replace(' ', '_')}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
                         mime="application/pdf",
-                        width='stretch',
+                        width="stretch",
                     )
                 except Exception as e:
                     st.error(f"Error generating comparison PDF: {str(e)}")

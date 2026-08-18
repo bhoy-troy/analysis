@@ -10,7 +10,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -19,12 +18,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from utils.calculations import (
     calculate_kva_from_kw_kvar,
-    calculate_pf_from_kw_kva,
     calculate_kvar_from_kw_kva,
-    calculate_kw_from_kva_pf,
     calculate_kvar_from_kw_pf,
+    calculate_kw_from_kva_pf,
+    calculate_pf_from_kw_kva,
     calculate_power_angle,
-    is_power_triangle_valid,
     verify_power_readings_df,
 )
 
@@ -41,15 +39,13 @@ else:
 
 # ── Page Header ───────────────────────────────────────────────────────────────
 st.title("⚡ Power Triangle Calculator & Verification")
-st.markdown(
-    """
+st.markdown("""
 Verify electrical calculations and understand the relationship between:
 - **kW (Real Power)** - Power doing actual work
 - **kVAr (Reactive Power)** - Power oscillating in the system
 - **kVA (Apparent Power)** - Total power supplied
 - **PF (Power Factor)** - Ratio of real to apparent power (kW/kVA)
-"""
-)
+""")
 
 st.markdown("---")
 
@@ -68,11 +64,7 @@ with calc_tabs[0]:
     col1, col2 = st.columns(2)
     with col1:
         kw_input = st.number_input(
-            "Real Power (kW)",
-            min_value=0.0,
-            value=300.0,
-            step=10.0,
-            help="Active power doing actual work"
+            "Real Power (kW)", min_value=0.0, value=300.0, step=10.0, help="Active power doing actual work"
         )
     with col2:
         kvar_input = st.number_input(
@@ -80,7 +72,7 @@ with calc_tabs[0]:
             min_value=0.0,
             value=400.0,
             step=10.0,
-            help="Reactive power oscillating in the system"
+            help="Reactive power oscillating in the system",
         )
 
     # Calculate
@@ -119,7 +111,7 @@ Phase Angle θ = arccos(PF)
 θ = arccos({pf_result:.3f})
 θ = {angle_result:.1f}°
             """,
-            language="text"
+            language="text",
         )
 
 # Tab 2: Calculate PF from kW and kVA
@@ -131,12 +123,7 @@ with calc_tabs[1]:
     col1, col2 = st.columns(2)
     with col1:
         kw_input_pf = st.number_input(
-            "Real Power (kW)",
-            min_value=0.0,
-            value=270.0,
-            step=10.0,
-            help="Active power doing actual work",
-            key="pf_kw"
+            "Real Power (kW)", min_value=0.0, value=270.0, step=10.0, help="Active power doing actual work", key="pf_kw"
         )
     with col2:
         kva_input_pf = st.number_input(
@@ -145,7 +132,7 @@ with calc_tabs[1]:
             value=300.0,
             step=10.0,
             help="Total power supplied by the system",
-            key="pf_kva"
+            key="pf_kva",
         )
 
     # Validate kW <= kVA
@@ -196,7 +183,7 @@ Phase Angle θ = arccos(PF)
 θ = arccos({pf_calc:.3f})
 θ = {angle_calc:.1f}°
             """,
-            language="text"
+            language="text",
         )
 
 # Tab 3: Calculate kVAr from kW and kVA
@@ -207,7 +194,7 @@ with calc_tabs[2]:
     calc_method = st.radio(
         "Calculation Method",
         ["From kW and kVA", "From kW and Power Factor"],
-        help="Select which parameters you have available"
+        help="Select which parameters you have available",
     )
 
     if calc_method == "From kW and kVA":
@@ -216,21 +203,9 @@ with calc_tabs[2]:
 
         col1, col2 = st.columns(2)
         with col1:
-            kw_kvar1 = st.number_input(
-                "Real Power (kW)",
-                min_value=0.0,
-                value=270.0,
-                step=10.0,
-                key="kvar1_kw"
-            )
+            kw_kvar1 = st.number_input("Real Power (kW)", min_value=0.0, value=270.0, step=10.0, key="kvar1_kw")
         with col2:
-            kva_kvar1 = st.number_input(
-                "Apparent Power (kVA)",
-                min_value=0.0,
-                value=300.0,
-                step=10.0,
-                key="kvar1_kva"
-            )
+            kva_kvar1 = st.number_input("Apparent Power (kVA)", min_value=0.0, value=300.0, step=10.0, key="kvar1_kva")
 
         # Validate kW <= kVA
         if kw_kvar1 > kva_kvar1:
@@ -266,7 +241,7 @@ Also calculated:
 PF = {kw_kvar1} / {kva_kvar1} = {pf_result1:.3f}
 θ = arccos({pf_result1:.3f}) = {angle_result1:.1f}°
                 """,
-                language="text"
+                language="text",
             )
 
     else:  # From kW and Power Factor
@@ -275,22 +250,10 @@ PF = {kw_kvar1} / {kva_kvar1} = {pf_result1:.3f}
 
         col1, col2 = st.columns(2)
         with col1:
-            kw_kvar2 = st.number_input(
-                "Real Power (kW)",
-                min_value=0.0,
-                value=300.0,
-                step=10.0,
-                key="kvar2_kw"
-            )
+            kw_kvar2 = st.number_input("Real Power (kW)", min_value=0.0, value=300.0, step=10.0, key="kvar2_kw")
         with col2:
             pf_kvar2 = st.number_input(
-                "Power Factor",
-                min_value=0.0,
-                max_value=1.0,
-                value=0.90,
-                step=0.01,
-                format="%.3f",
-                key="kvar2_pf"
+                "Power Factor", min_value=0.0, max_value=1.0, value=0.90, step=0.01, format="%.3f", key="kvar2_pf"
             )
 
         if pf_kvar2 == 0:
@@ -329,7 +292,7 @@ kVA = √(kW² + kVAr²)
 kVA = √({kw_kvar2}² + {kvar_result2:.2f}²)
 kVA = {kva_result2:.2f}
                 """,
-                language="text"
+                language="text",
             )
 
 # Tab 4: Calculate kW from kVA and PF
@@ -346,7 +309,7 @@ with calc_tabs[3]:
             value=300.0,
             step=10.0,
             help="Total power supplied by the system",
-            key="kw_kva"
+            key="kw_kva",
         )
     with col2:
         pf_input_kw = st.number_input(
@@ -357,7 +320,7 @@ with calc_tabs[3]:
             step=0.01,
             format="%.3f",
             help="Ratio of real to apparent power (0-1)",
-            key="kw_pf"
+            key="kw_pf",
         )
 
     # Calculate
@@ -400,7 +363,7 @@ kVA = √(kW² + kVAr²)
 kVA = √({kw_calc:.2f}² + {kvar_calc_kw:.2f}²)
 kVA = {kva_verify:.2f} (matches input: {kva_input_kw})
             """,
-            language="text"
+            language="text",
         )
 
 st.markdown("---")
@@ -412,25 +375,26 @@ st.subheader("📊 Verify Current Dataset")
 if not data_available:
     st.info("📋 Load energy data from the main page to verify meter readings.")
 else:
-    st.markdown(
-        """
+    st.markdown("""
     Verify that your meter readings satisfy the power triangle relationship.
     Deviations may indicate meter calibration issues or data quality problems.
-    """
-    )
+    """)
 
     # Tolerance slider
-    tolerance = st.slider(
-        "Tolerance (%)",
-        min_value=0.5,
-        max_value=5.0,
-        value=2.0,
-        step=0.1,
-        help="Acceptable deviation percentage (typical meter accuracy: 0.5-2%)",
-    ) / 100
+    tolerance = (
+        st.slider(
+            "Tolerance (%)",
+            min_value=0.5,
+            max_value=5.0,
+            value=2.0,
+            step=0.1,
+            help="Acceptable deviation percentage (typical meter accuracy: 0.5-2%)",
+        )
+        / 100
+    )
 
     # Verify button
-    if st.button("🔍 Verify Data", type="primary", width='stretch'):
+    if st.button("🔍 Verify Data", type="primary", width="stretch"):
         with st.spinner(f"Analyzing {len(df)} readings..."):
             # Check for required columns
             required_cols = ["Total kW", "Total kVAr", "Total kVA", "Average PF"]
@@ -534,7 +498,8 @@ else:
             display_cols = [col for col in display_cols if col in display_df.columns]
 
             st.dataframe(
-                display_df[display_cols].style.format(
+                display_df[display_cols]
+                .style.format(
                     {
                         "Total kW": "{:.2f}",
                         "Total kVA": "{:.2f}",
@@ -544,11 +509,12 @@ else:
                         "calculated_pf": "{:.3f}",
                         "pf_deviation_pct": "{:.2f}%",
                     }
-                ).applymap(
+                )
+                .applymap(
                     lambda x: "background-color: #ffcccc" if x == False else "",
                     subset=["is_valid"] if "is_valid" in display_df.columns else [],
                 ),
-                width='stretch',
+                width="stretch",
                 height=400,
             )
 
@@ -561,7 +527,7 @@ else:
                 data=csv,
                 file_name=f"power_verification_{st.session_state.start_date}_{st.session_state.end_date}.csv",
                 mime="text/csv",
-                width='stretch',
+                width="stretch",
             )
         else:
             st.info("No invalid readings found!" if show_invalid_only else "No data to display")
@@ -570,13 +536,11 @@ else:
 st.markdown("---")
 st.subheader("📐 Power Triangle Visualization")
 
-st.markdown(
-    """
+st.markdown("""
 Visual representation of the power triangle relationship.
 The right triangle shows how real power (kW), reactive power (kVAr),
 and apparent power (kVA) relate geometrically.
-"""
-)
+""")
 
 # Use values from Tab 1 calculator or dataset average
 if data_available and len(df) > 0:
@@ -734,7 +698,7 @@ fig_triangle.update_layout(
     },
 )
 
-st.plotly_chart(fig_triangle, width='stretch')
+st.plotly_chart(fig_triangle, width="stretch")
 
 # Display values
 col1, col2, col3, col4 = st.columns(4)
@@ -748,12 +712,10 @@ if data_available and len(df) > 0:
     st.markdown("---")
     st.subheader("⏱️ Power Triangle Over Time")
 
-    st.markdown(
-        """
+    st.markdown("""
     Explore how the power triangle changes over time. Use the slider to navigate through your dataset
     and see real-time variations in power factor, reactive power, and load conditions.
-    """
-    )
+    """)
 
     # Prepare data
     df_sorted = df.sort_values("timestamp").reset_index(drop=True)
@@ -797,7 +759,7 @@ if data_available and len(df) > 0:
                 max_value=len(df_sorted) - 1,
                 value=st.session_state.target_time_index,
                 key="time_slider",
-                help=f"Explore {len(df_sorted)} readings from {df_sorted['timestamp'].min()} to {df_sorted['timestamp'].max()}"
+                help=f"Explore {len(df_sorted)} readings from {df_sorted['timestamp'].min()} to {df_sorted['timestamp'].max()}",
             )
             # Update target to match slider
             st.session_state.target_time_index = slider_index
@@ -1019,7 +981,7 @@ if data_available and len(df) > 0:
         },
     )
 
-    st.plotly_chart(fig_time, width='stretch')
+    st.plotly_chart(fig_time, width="stretch")
 
     # Show scale context
     if not auto_zoom:
@@ -1062,26 +1024,26 @@ if data_available and len(df) > 0:
     nav_col1, nav_col2, nav_col3, nav_col4 = st.columns(4)
 
     with nav_col1:
-        if st.button("⏮️ First", width='stretch'):
+        if st.button("⏮️ First", width="stretch"):
             st.session_state.target_time_index = 0
             st.rerun()
 
     with nav_col2:
         # Find lowest PF
         min_pf_idx = df_sorted["Average PF"].idxmin()
-        if st.button("📉 Lowest PF", width='stretch'):
+        if st.button("📉 Lowest PF", width="stretch"):
             st.session_state.target_time_index = min_pf_idx
             st.rerun()
 
     with nav_col3:
         # Find highest load
         max_kw_idx = df_sorted["Total kW"].idxmax()
-        if st.button("📈 Peak Load", width='stretch'):
+        if st.button("📈 Peak Load", width="stretch"):
             st.session_state.target_time_index = max_kw_idx
             st.rerun()
 
     with nav_col4:
-        if st.button("⏭️ Latest", width='stretch'):
+        if st.button("⏭️ Latest", width="stretch"):
             st.session_state.target_time_index = len(df_sorted) - 1
             st.rerun()
 
@@ -1089,8 +1051,7 @@ if data_available and len(df) > 0:
 st.markdown("---")
 
 with st.expander("ℹ️ Understanding the Power Triangle", expanded=False):
-    st.markdown(
-        """
+    st.markdown("""
     ## What is the Power Triangle?
 
     The **power triangle** is a visual representation of the relationship between three types of electrical power
@@ -1250,8 +1211,7 @@ with st.expander("ℹ️ Understanding the Power Triangle", expanded=False):
     - Industrial tariffs often include kVA-based charges
     - Check your utility contract for power factor penalty clauses
     - Power factor correction can provide 1-3 year payback period
-    """
-    )
+    """)
 
 st.markdown("---")
 st.success("✅ Power Triangle Calculator & Verification - Complete")

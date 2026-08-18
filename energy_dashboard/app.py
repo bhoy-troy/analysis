@@ -23,13 +23,13 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-from utils.dynamodb import get_table, parse_data, query_by_gateway_and_timestamp
+from utils.dynamodb import parse_v2_items, query_energy_v2
 from utils.keycloak_oauth import KeycloakOAuth
 from utils.tariffs import INDUSTRIAL_LEU_TARIFF
 
 MIC_DEFAULT = 290
 # 69a58037-ff2b-5a9c-8fe2-9adf3d3b08a2
-GATEWAY_ID = "69a58037-ff2b-5a9c-8fe2-9adf3d3b08a2"  # Fixed gateway ID
+GATEWAY_ID = "4c0b9d19-8e12-589b-938a-f8c11a3aaab6"  # Fixed gateway ID
 
 st.set_page_config(page_title="Energy Dashboard", layout="wide")
 
@@ -567,43 +567,28 @@ with st.sidebar.expander("📋 View Tariff Rates"):
 # User info moved to hamburger menu in header
 
 
-# ── Load data from DynamoDB ───────────────────────────────────────────────────
+# ── Load data from DynamoDB (energy_v2) ──────────────────────────────────────
 @st.cache_data(ttl=3600)
 def load_energy_data(gateway_id: str, start_ts: int, end_ts: int):
-    """Load and parse energy data from DynamoDB."""
+    """Load and parse energy data from the energy_v2 DynamoDB table."""
     logger.info(f"Loading energy data for gateway {gateway_id} from {start_ts} to {end_ts}")
-    table = get_table("energy_dev")
 
-    items = query_by_gateway_and_timestamp(table=table, gateway_id=gateway_id, start_ts=start_ts, end_ts=end_ts)
+    items = query_energy_v2(gateway_id=gateway_id, start_ts=start_ts, end_ts=end_ts)
 
     if not items:
-        logger.warning(f"No items found in DynamoDB for gateway {gateway_id}")
+        logger.warning(f"No items found in energy_v2 for gateway {gateway_id}")
         return pd.DataFrame()
 
-    logger.info(f"Retrieved {len(items)} items from DynamoDB")
+    logger.info(f"Retrieved {len(items)} items from energy_v2")
 
-    # Parse all items and flatten
-    df_rows = []
-    parse_errors = 0
-    for item in items:
-        try:
-            parsed = parse_data(item)
-            df_rows.extend(parsed)
-        except Exception as e:
-            parse_errors += 1
-            logger.error(f"Failed to parse DynamoDB item: {e}")
-            st.warning(f"Failed to parse item: {e}")
-            continue
+    rows = parse_v2_items(items)
 
-    if parse_errors > 0:
-        logger.warning(f"Encountered {parse_errors} parse errors out of {len(items)} items")
-
-    if not df_rows:
-        logger.warning("No data rows after parsing")
+    if not rows:
+        logger.warning("No data rows after parsing energy_v2 items")
         return pd.DataFrame()
 
-    logger.info(f"Successfully parsed {len(df_rows)} data rows")
-    return pd.DataFrame(df_rows)
+    logger.info(f"Successfully parsed {len(rows)} data rows from energy_v2")
+    return pd.DataFrame(rows)
 
 
 # Convert dates to timestamps
@@ -661,7 +646,7 @@ if "value" not in raw.columns:
         st.stop()
 
 # ── Pivot: long → wide ────────────────────────────────────────────────────────
-METRICS = ["Total kW", "Total kVA", "Total kVAr", "Average PF"]
+METRICS = ["Total kW", "Total kVA", "Total kVAr", "Average PF", "Total kWh (Imported)"]
 logger.info(f"Pivoting data for metrics: {METRICS}")
 df_filtered = raw[raw["name"].isin(METRICS)].copy()
 
@@ -687,6 +672,18 @@ logger.info(f"Pivoted data shape: {df.shape} (after removing null rows)")
 if "Total kW" in df.columns:
     df["Max Demand kW"] = (df["Total kW"] / df["Total kW"].max()) * MIC
     logger.info("Calculated Max Demand kW column")
+
+# ── Derive interval kWh from cumulative meter readings ───────────────────────
+if "Total kWh (Imported)" in df.columns:
+    df["kWh"] = df["Total kWh (Imported)"].diff().clip(lower=0)
+    df.loc[df.index[0], "kWh"] = 0.0
+    logger.info("Computed interval kWh from meter readings")
+elif "Total kW" in df.columns:
+    # Fallback: approximate from power if meter readings unavailable
+    time_diff = df["timestamp"].diff().dt.total_seconds() / 3600
+    time_diff = time_diff.clip(lower=0, upper=1)
+    df["kWh"] = (df["Total kW"] * time_diff).fillna(0)
+    logger.info("Approximated interval kWh from Total kW (meter readings not available)")
 
 # ── Store data in session state for other pages ──────────────────────────────
 st.session_state.df = df
@@ -905,6 +902,40 @@ with tab1:
         - Consistent load profile (avoid sudden spikes)
         """)
 
+    # 15-minute interval energy usage from meter readings
+    st.markdown("---")
+    st.subheader("Energy Usage per 15-Minute Interval")
+
+    if "kWh" in df.columns:
+        fig_interval = go.Figure()
+        fig_interval.add_trace(
+            go.Bar(
+                x=df["timestamp"],
+                y=df["kWh"],
+                name="Energy (kWh)",
+                marker_color="#3B82F6",
+            )
+        )
+        fig_interval.update_layout(
+            xaxis={"title": "Timestamp"},
+            yaxis={"title": "Energy (kWh)"},
+            hovermode="x unified",
+            bargap=0.1,
+        )
+        st.plotly_chart(fig_interval, use_container_width=True)
+
+        col1, col2, col3, col4 = st.columns(4)
+        total_kwh = df["kWh"].sum()
+        avg_kwh = df["kWh"].mean()
+        max_kwh = df["kWh"].max()
+        max_kwh_time = df.loc[df["kWh"].idxmax(), "timestamp"] if max_kwh > 0 else None
+        col1.metric("Total Energy", f"{total_kwh:,.1f} kWh")
+        col2.metric("Avg per Interval", f"{avg_kwh:.2f} kWh")
+        col3.metric("Peak Interval", f"{max_kwh:.2f} kWh")
+        col4.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d %H:%M") if max_kwh_time else "N/A")
+    else:
+        st.warning("No kWh meter data available (register 30096).")
+
     # Hourly Summary Table
     st.markdown("---")
     st.subheader("⏰ Hourly Energy Summary")
@@ -929,20 +960,15 @@ with tab1:
         # Filter data for selected date
         df_day = df_summary[df_summary["date"] == selected_date].copy()
 
-        # Calculate time differences for energy calculation
-        df_day["time_diff_hours"] = df_day["timestamp"].diff().dt.total_seconds() / 3600
-        df_day.loc[df_day["time_diff_hours"] < 0, "time_diff_hours"] = 0
-        df_day.loc[df_day["time_diff_hours"] > 1, "time_diff_hours"] = 0
-
-        # Calculate energy (kWh) using trapezoidal integration
-        df_day["kWh_interval"] = df_day["Total kW"] * df_day["time_diff_hours"]
+        # Use pre-computed kWh from meter readings
+        df_day["kWh_interval"] = df_day["kWh"]
 
         # Group by hour and calculate hourly statistics
         hourly_stats = (
             df_day.groupby("hour")
             .agg(
                 {
-                    "kWh_interval": "sum",  # Cumulative energy per hour
+                    "kWh_interval": "sum",  # Energy per hour from meter
                     "Total kW": "max",  # Peak demand per hour
                     "Average PF": "mean",  # Average power factor per hour
                     "Total kVA": "max",  # Peak apparent power per hour
@@ -1186,11 +1212,8 @@ with tab1:
         # Flatten column names
         weekly_stats.columns = ["_".join(col).strip() if col[1] else col[0] for col in weekly_stats.columns.values]
 
-        # Calculate energy consumption per week
-        df_weekly["time_diff_hours"] = df_weekly["timestamp"].diff().dt.total_seconds() / 3600
-        df_weekly.loc[df_weekly["time_diff_hours"] < 0, "time_diff_hours"] = 0
-        df_weekly.loc[df_weekly["time_diff_hours"] > 1, "time_diff_hours"] = 0
-        df_weekly["kWh_interval"] = df_weekly["Total kW"] * df_weekly["time_diff_hours"]
+        # Use pre-computed kWh from meter readings
+        df_weekly["kWh_interval"] = df_weekly["kWh"]
 
         weekly_energy = df_weekly.groupby("week_start")["kWh_interval"].sum().reset_index()
         weekly_energy.columns = ["week_start", "Total_kWh"]
@@ -1376,9 +1399,8 @@ with tab1:
     st.markdown("---")
     st.markdown("### 📈 Cumulative Energy Consumption")
 
-    # Calculate cumulative kWh
+    # Cumulative kWh from meter readings
     df_cumulative = df.copy()
-    df_cumulative["kWh"] = df_cumulative["Total kW"] / 4  # 15-min intervals → kWh
     df_cumulative["Cumulative kWh"] = df_cumulative["kWh"].cumsum()
 
     fig_cumulative = go.Figure()
@@ -1428,12 +1450,6 @@ with tab1:
             df_periods = df.copy()
             df_periods["date"] = df_periods["timestamp"].dt.date
             df_periods["hour"] = df_periods["timestamp"].dt.hour
-
-            # Calculate energy (kWh)
-            df_periods["time_diff_hours"] = df_periods["timestamp"].diff().dt.total_seconds() / 3600
-            df_periods.loc[df_periods["time_diff_hours"] < 0, "time_diff_hours"] = 0
-            df_periods.loc[df_periods["time_diff_hours"] > 1, "time_diff_hours"] = 0
-            df_periods["kWh"] = df_periods["Total kW"] * df_periods["time_diff_hours"]
 
             # Time-of-day categorization
             df_periods["is_day"] = df_periods["hour"].isin(INDUSTRIAL_LEU_TARIFF["day_hours"])
@@ -2488,13 +2504,8 @@ with tab3:
         df_eff["day_of_month"] = df_eff["timestamp"].dt.day
         df_eff["month"] = df_eff["timestamp"].dt.strftime("%B %Y")
 
-        # Calculate time difference in hours for energy calculation
-        df_eff["time_diff_hours"] = df_eff["timestamp"].diff().dt.total_seconds() / 3600
-        df_eff.loc[df_eff["time_diff_hours"] < 0, "time_diff_hours"] = 0
-        df_eff.loc[df_eff["time_diff_hours"] > 1, "time_diff_hours"] = 0
-
-        # Calculate energy consumption (kWh)
-        df_eff["kWh_interval"] = df_eff["Total kW"] * df_eff["time_diff_hours"]
+        # Use pre-computed kWh from meter readings
+        df_eff["kWh_interval"] = df_eff["kWh"]
 
         # Group by day and calculate daily metrics
         daily_stats = (
@@ -3174,8 +3185,7 @@ with tab6:
     # Night: 23-7 (hours 23 through 7, which is 23:00-08:00)
     df_meter["period"] = df_meter["hour"].apply(lambda h: "Day" if 8 <= h < 23 else "Night")
 
-    # Calculate kWh for each 15-min reading (kW / 4)
-    df_meter["kWh"] = df_meter["Total kW"] / 4
+    # kWh already computed from meter readings in the pivoted df
 
     # Group by date and period
     daily_summary = df_meter.groupby(["date", "period"])["kWh"].sum().unstack(fill_value=0)
@@ -3356,22 +3366,16 @@ with tab6:
 
         with col1:
             bill_day_units = st.number_input(
-                "Bill Day Units (kWh)",
-                min_value=0.0,
-                value=35500.25,
-                help="From 'Day Units 08:00-23:00' on your bill"
+                "Bill Day Units (kWh)", min_value=0.0, value=35500.25, help="From 'Day Units 08:00-23:00' on your bill"
             )
             bill_night_units = st.number_input(
                 "Bill Night Units (kWh)",
                 min_value=0.0,
                 value=4867.43,
-                help="From 'Night Units 23:00-08:00' on your bill"
+                help="From 'Night Units 23:00-08:00' on your bill",
             )
             bill_total_units = st.number_input(
-                "Bill Total Units (kWh)",
-                min_value=0.0,
-                value=40367.68,
-                help="Total from your bill"
+                "Bill Total Units (kWh)", min_value=0.0, value=40367.68, help="Total from your bill"
             )
 
         with col2:
@@ -3381,13 +3385,10 @@ with tab6:
                 max_value=1.0,
                 value=0.98,
                 format="%.2f",
-                help="Average Power Factor from bill"
+                help="Average Power Factor from bill",
             )
             bill_max_kva = st.number_input(
-                "Bill 15-min Max kVA",
-                min_value=0.0,
-                value=274.0,
-                help="15 min kVA Maximum Demand from bill"
+                "Bill 15-min Max kVA", min_value=0.0, value=274.0, help="15 min kVA Maximum Demand from bill"
             )
 
         if st.button("Compare with Dashboard Data"):
@@ -3415,43 +3416,45 @@ with tab6:
             st.markdown("### Comparison Results")
 
             # Create comparison table
-            comparison_df = pd.DataFrame({
-                "Metric": [
-                    "Day Units (kWh)",
-                    "Night Units (kWh)",
-                    "Total Units (kWh)",
-                    "Avg Power Factor",
-                    "Max kVA Demand"
-                ],
-                "Bill": [
-                    f"{bill_day_units:,.2f}",
-                    f"{bill_night_units:,.2f}",
-                    f"{bill_total_units:,.2f}",
-                    f"{bill_avg_pf:.3f}",
-                    f"{bill_max_kva:.1f}"
-                ],
-                "Dashboard": [
-                    f"{dash_day_total:,.2f}",
-                    f"{dash_night_total:,.2f}",
-                    f"{dash_total:,.2f}",
-                    f"{dash_avg_pf:.3f}",
-                    f"{dash_max_kva:.1f}"
-                ],
-                "Difference": [
-                    f"{day_diff:+,.2f}",
-                    f"{night_diff:+,.2f}",
-                    f"{total_diff:+,.2f}",
-                    f"{pf_diff:+.3f}",
-                    f"{kva_diff:+.1f}"
-                ],
-                "Diff %": [
-                    f"{day_diff_pct:+.2f}%",
-                    f"{night_diff_pct:+.2f}%",
-                    f"{total_diff_pct:+.2f}%",
-                    f"{pf_diff_pct:+.2f}%",
-                    f"{kva_diff_pct:+.2f}%"
-                ]
-            })
+            comparison_df = pd.DataFrame(
+                {
+                    "Metric": [
+                        "Day Units (kWh)",
+                        "Night Units (kWh)",
+                        "Total Units (kWh)",
+                        "Avg Power Factor",
+                        "Max kVA Demand",
+                    ],
+                    "Bill": [
+                        f"{bill_day_units:,.2f}",
+                        f"{bill_night_units:,.2f}",
+                        f"{bill_total_units:,.2f}",
+                        f"{bill_avg_pf:.3f}",
+                        f"{bill_max_kva:.1f}",
+                    ],
+                    "Dashboard": [
+                        f"{dash_day_total:,.2f}",
+                        f"{dash_night_total:,.2f}",
+                        f"{dash_total:,.2f}",
+                        f"{dash_avg_pf:.3f}",
+                        f"{dash_max_kva:.1f}",
+                    ],
+                    "Difference": [
+                        f"{day_diff:+,.2f}",
+                        f"{night_diff:+,.2f}",
+                        f"{total_diff:+,.2f}",
+                        f"{pf_diff:+.3f}",
+                        f"{kva_diff:+.1f}",
+                    ],
+                    "Diff %": [
+                        f"{day_diff_pct:+.2f}%",
+                        f"{night_diff_pct:+.2f}%",
+                        f"{total_diff_pct:+.2f}%",
+                        f"{pf_diff_pct:+.2f}%",
+                        f"{kva_diff_pct:+.2f}%",
+                    ],
+                }
+            )
 
             st.dataframe(comparison_df, hide_index=True, use_container_width=True)
 
@@ -3469,7 +3472,9 @@ with tab6:
             reasons = []
 
             if abs(total_diff_pct) > 2:
-                reasons.append("**Different meters**: Dashboard uses Rayleigh RIF-400 Modbus meter, bill uses Energia's official meter")
+                reasons.append(
+                    "**Different meters**: Dashboard uses Rayleigh RIF-400 Modbus meter, bill uses Energia's official meter"
+                )
 
             if abs(day_diff_pct) > 5 or abs(night_diff_pct) > 5:
                 reasons.append("**Day/Night classification**: Timing differences in how periods are classified")
@@ -3481,10 +3486,14 @@ with tab6:
                 reasons.append("**Data duplication**: Check for duplicate timestamps in DynamoDB")
 
             if abs(pf_diff_pct) > 2:
-                reasons.append("**Different PF calculation**: Dashboard averages instantaneous PF, bill may use energy-weighted average")
+                reasons.append(
+                    "**Different PF calculation**: Dashboard averages instantaneous PF, bill may use energy-weighted average"
+                )
 
             if abs(kva_diff_pct) > 5:
-                reasons.append("**Different max demand timing**: Dashboard 15-min samples may not align with Energia's measurement times")
+                reasons.append(
+                    "**Different max demand timing**: Dashboard 15-min samples may not align with Energia's measurement times"
+                )
 
             if reasons:
                 st.markdown("#### Possible Reasons for Differences:")

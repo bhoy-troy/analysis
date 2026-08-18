@@ -11,31 +11,25 @@ INDUSTRIAL_LEU_TARIFF = {
     "name": "Industrial (LEU)",
     "contract_end": "2025-10-31",
     "max_import_capacity_kva": 290,
-
     # Energy charges (€/kWh)
     "energy_rate": 0.124178,  # Base energy charge
-
     # Distribution Use of System (DUoS) charges
     "duos_standing_charge_monthly": 401.41,  # Fixed monthly charge
     "duos_capacity_charge_per_kva": 2.8948,  # Per kVA of capacity
     "duos_peak_rate": 0.01513,  # €/kWh during peak (specific hours)
     "duos_day_rate": 0.01376,  # €/kWh during day (off-peak)
     "duos_night_rate": 0.00219,  # €/kWh during night
-
     # Transmission Use of System (TUoS) charges
     "demand_network_capacity_per_mwh": 7.3865,  # €/MWh
     "tuos_day_rate_per_mwh": 31.0312,  # €/MWh
     "tuos_night_rate_per_mwh": 31.0312,  # €/MWh
-
     # Supplier charges
     "supplier_capacity_charge_monthly": 826.62,  # Fixed monthly charge
-
     # Market charges (€/kWh)
     "capacity_socialisation_charge": -0.0003609,  # Credit
     "imperfections_charge": 0.01462,
     "market_operator_charge": 0.000641,
     "currency_adjustment_charge": 0.000015,
-
     # Levies and taxes
     "pso_levy_monthly": 455.30,  # Public Service Obligation - fixed monthly
     "eeos_charge": 0.0013,  # Energy Efficiency Obligation Scheme

@@ -30,6 +30,42 @@ AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
 AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
 DYNAMODB_TABLE_ENERGY = os.getenv("DYNAMODB_TABLE_ENERGY", "energy")
 DYNAMODB_TABLE_ENERGY_DEV = os.getenv("DYNAMODB_TABLE_ENERGY_DEV", "energy_dev")
+DYNAMODB_TABLE_ENERGY_V2 = os.getenv("DYNAMODB_TABLE_ENERGY_V2", "energy_v2")
+
+# Register number → metric name mapping (Rayleigh RIF-400)
+REGISTER_NAME_MAP: dict[str, str] = {
+    "30000": "Voltage V1N",
+    "30002": "Voltage V2N",
+    "30004": "Voltage V3N",
+    "30006": "Average Voltage LN",
+    "30016": "Current I1",
+    "30018": "Current I2",
+    "30020": "Current I3",
+    "30022": "Average Current",
+    "30024": "kW1",
+    "30026": "kW2",
+    "30028": "kW3",
+    "30030": "kVA1",
+    "30032": "kVA2",
+    "30034": "kVA3",
+    "30036": "kVAr1",
+    "30038": "kVAr2",
+    "30040": "kVAr3",
+    "30042": "Total kW",
+    "30044": "Total kVA",
+    "30046": "Total kVAr",
+    "30048": "PF1",
+    "30050": "PF2",
+    "30052": "PF3",
+    "30054": "Average PF",
+    "30056": "Frequency",
+    "30058": "kWh",
+    "30060": "kVAh",
+    "30062": "kVArh",
+    "30096": "Total kWh (Imported)",
+    "30098": "Total kWh (Exported)",
+    "30122": "Neutral Current",
+}
 
 # Log configuration status
 if AWS_REGION:
@@ -448,6 +484,102 @@ def query_energy_readings(
     except (BotoCoreError, ClientError) as e:
         logger.error(f"Failed to query energy readings: {e}")
         raise DynamoDBError(f"Failed to query energy readings: {e}") from e
+
+
+# ─── Energy V2 Table Operations ──────────────────────────────────────────
+
+
+def query_energy_v2(
+    gateway_id: str,
+    start_ts: int | float,
+    end_ts: int | float,
+    table_name: str = DYNAMODB_TABLE_ENERGY_V2,
+) -> list[dict]:
+    """
+    Query energy_v2 table by gateway and timestamp range.
+
+    The energy_v2 table uses a composite sort key: timestamp_register = "{timestamp}#{register_num}".
+
+    Args:
+        gateway_id: Gateway identifier
+        start_ts: Start timestamp (Unix seconds)
+        end_ts: End timestamp (Unix seconds)
+        table_name: Table name (default: energy_v2)
+
+    Returns:
+        list[dict]: Raw items from DynamoDB
+    """
+    logger.info(f"Querying energy_v2 for gateway {gateway_id} from {start_ts} to {end_ts}")
+
+    try:
+        table = get_table(table_name)
+
+        start_sk = f"{int(start_ts)}#"
+        end_sk = f"{int(end_ts)}#~"
+
+        key_expr = Key("gateway_id").eq(gateway_id) & Key("timestamp_register").between(start_sk, end_sk)
+
+        items: list[dict] = []
+        resp = table.query(KeyConditionExpression=key_expr)
+        items.extend(resp.get("Items", []))
+
+        while resp.get("LastEvaluatedKey"):
+            resp = table.query(
+                KeyConditionExpression=key_expr,
+                ExclusiveStartKey=resp["LastEvaluatedKey"],
+            )
+            items.extend(resp.get("Items", []))
+
+        logger.info(f"Retrieved {len(items)} items from energy_v2 for gateway {gateway_id}")
+        return items
+
+    except (BotoCoreError, ClientError) as e:
+        logger.error(f"Failed to query energy_v2: {e}")
+        return []
+
+
+def parse_v2_items(
+    items: list[dict],
+    name_filter: list[str] | None = None,
+) -> list[dict]:
+    """
+    Parse energy_v2 items into {timestamp, name, value} rows.
+
+    Maps register_num to human-readable names via REGISTER_NAME_MAP.
+
+    Args:
+        items: Raw DynamoDB items from energy_v2
+        name_filter: Optional list of metric names to include (e.g. ["Total kW", "Average PF"]).
+                     If None, all mapped registers are included.
+
+    Returns:
+        list[dict]: List of {timestamp, name, value} dicts
+    """
+    filter_set = set(name_filter) if name_filter else None
+
+    rows: list[dict] = []
+    for item in items:
+        reg = str(item.get("register_num", ""))
+        name = REGISTER_NAME_MAP.get(reg)
+        if name is None:
+            continue
+        if filter_set and name not in filter_set:
+            continue
+
+        try:
+            value = float(item.get("value", 0))
+        except (TypeError, ValueError):
+            logger.warning(f"Skipping non-numeric value for register {reg}: {item.get('value')}")
+            continue
+
+        rows.append({
+            "timestamp": dynamodb_to_python(item.get("timestamp", 0)),
+            "name": name,
+            "value": value,
+        })
+
+    logger.info(f"Parsed {len(rows)} rows from {len(items)} energy_v2 items")
+    return rows
 
 
 # ─── Energy Dev Table Operations ──────────────────────────────────────────

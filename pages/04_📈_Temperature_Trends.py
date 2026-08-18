@@ -50,7 +50,7 @@ if len(date_range) == 2:
         yaxis_title="Temperature (°C)",
         hovermode="x unified",
     )
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Hourly averages
     st.subheader("Hourly Average Temperature Pattern")
@@ -91,7 +91,7 @@ if len(date_range) == 2:
     fig.update_layout(
         title="Average Temperature by Hour of Day", xaxis_title="Hour of Day", yaxis_title="Temperature (°C)"
     )
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, width="stretch")
 
     # Statistics for selected period
     st.subheader("Period Statistics")
