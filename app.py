@@ -3,9 +3,10 @@ Supermarket Cabinet Temperature Analysis System
 Multi-Page Streamlit Application - Main Entry Point
 """
 
+import dotenv
 import pandas as pd
 import streamlit as st
-import dotenv
+
 dotenv.Optional()
 
 st.set_page_config(

@@ -511,7 +511,7 @@ else:
                     }
                 )
                 .applymap(
-                    lambda x: "background-color: #ffcccc" if x == False else "",
+                    lambda x: "background-color: #ffcccc" if not x else "",
                     subset=["is_valid"] if "is_valid" in display_df.columns else [],
                 ),
                 width="stretch",

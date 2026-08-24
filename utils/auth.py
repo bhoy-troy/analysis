@@ -1,6 +1,5 @@
 import logging
 import os
-from typing import Dict, Optional
 
 import requests
 from keycloak import KeycloakOpenID
@@ -11,7 +10,7 @@ logger = logging.getLogger(__name__)
 class KeycloakAuthenticator:
     """
     Keycloak authentication client for CloudIAM (creim realm).
-    
+
     Supports multiple authentication flows:
     - Password grant (username + password)
     - Client credentials (service accounts)
@@ -20,15 +19,15 @@ class KeycloakAuthenticator:
     """
 
     def __init__(
-            self,
-            server_url: Optional[str] = None,
-            realm: str = "creim",
-            client_id: Optional[str] = None,
-            client_secret: Optional[str] = None,
+        self,
+        server_url: str | None = None,
+        realm: str = "creim",
+        client_id: str | None = None,
+        client_secret: str | None = None,
     ):
         """
         Initialize Keycloak authenticator.
-        
+
         Args:
             server_url: Keycloak server URL (default: from env KEYCLOAK_SERVER_URL)
             realm: Keycloak realm name (default: creim)
@@ -54,13 +53,11 @@ class KeycloakAuthenticator:
         )
 
         # Store current tokens
-        self.access_token: Optional[str] = None
-        self.refresh_token: Optional[str] = None
-        self.token_info: Optional[Dict] = None
+        self.access_token = None
+        self.refresh_token  = None
+        self.token_info  = None
 
-    def authenticate_password(
-            self, username: str, password: str
-    ) -> Dict[str, str]:
+    def authenticate_password(self, username: str, password: str) -> dict[str, str]:
         """
         Authenticate using username and password (Resource Owner Password Credentials).
 
@@ -100,11 +97,11 @@ class KeycloakAuthenticator:
 
             return token
         except requests.exceptions.HTTPError as e:
-            raise Exception(f"Authentication failed: HTTP {e.response.status_code} - {e.response.text}")
+            raise Exception(f"Authentication failed: HTTP {e.response.status_code} - {e.response.text}") from e
         except Exception as e:
-            raise Exception(f"Authentication failed: {str(e)}")
+            raise Exception(f"Authentication failed: {str(e)}") from e
 
-    def authenticate_client_credentials(self) -> Dict[str, str]:
+    def authenticate_client_credentials(self) -> dict[str, str]:
         """
         Authenticate using client credentials (service account).
 
@@ -116,7 +113,7 @@ class KeycloakAuthenticator:
         Raises:
             Exception: If authentication fails
         """
-        logger.info(f"Authenticating using client credentials")
+        logger.info("Authenticating using client credentials")
 
         if not self.client_secret:
             raise ValueError("Client secret required for client credentials flow")
@@ -142,17 +139,19 @@ class KeycloakAuthenticator:
 
             return token
         except requests.exceptions.HTTPError as e:
-            raise Exception(f"Client credentials authentication failed: HTTP {e.response.status_code} - {e.response.text}")
+            raise Exception(
+                f"Client credentials authentication failed: HTTP {e.response.status_code} - {e.response.text}"
+            ) from e
         except Exception as e:
-            raise Exception(f"Client credentials authentication failed: {str(e)}")
+            raise Exception(f"Client credentials authentication failed: {str(e)}") from e
 
-    def refresh_token_if_needed(self) -> Dict[str, str]:
+    def refresh_token_if_needed(self) -> dict[str, str]:
         """
         Refresh the access token using the refresh token.
-        
+
         Returns:
             Dict containing new access_token, refresh_token, etc.
-            
+
         Raises:
             Exception: If refresh fails or no refresh token available
         """
@@ -171,15 +170,15 @@ class KeycloakAuthenticator:
 
             return token
         except Exception as e:
-            raise Exception(f"Token refresh failed: {str(e)}")
+            raise Exception(f"Token refresh failed: {str(e)}") from e
 
-    def get_user_info(self) -> Dict:
+    def get_user_info(self) -> dict:
         """
         Get user information from the access token.
-        
+
         Returns:
             Dict containing user information (sub, email, name, etc.)
-            
+
         Raises:
             Exception: If no valid access token or request fails
         """
@@ -190,33 +189,33 @@ class KeycloakAuthenticator:
             logger.info("Getting user info for access token")
             return self.keycloak_openid.userinfo(self.access_token)
         except Exception as e:
-            raise Exception(f"Failed to get user info: {str(e)}")
+            raise Exception(f"Failed to get user info: {str(e)}") from e
 
-    def introspect_token(self, token: Optional[str] = None) -> Dict:
+    def introspect_token(self, token: str | None = None) -> dict:
         """
         Introspect a token to check if it's valid and get metadata.
-        
+
         Args:
             token: Token to introspect (default: current access_token)
-            
+
         Returns:
             Dict containing token introspection results (active, exp, iat, etc.)
         """
         token_to_check = token or self.access_token
-        logger.info(f"Introspecting token")
+        logger.info("Introspecting token")
         if not token_to_check:
             raise ValueError("No token available to introspect")
 
         try:
             return self.keycloak_openid.introspect(token_to_check)
         except Exception as e:
-            raise Exception(f"Token introspection failed: {str(e)}")
+            raise Exception(f"Token introspection failed: {str(e)}") from e
 
     def logout(self) -> None:
         """
         Logout and revoke tokens.
         """
-        logger.info(f"Logout and revoke tokens")
+        logger.info("Logout and revoke tokens")
         if self.refresh_token:
             try:
                 self.keycloak_openid.logout(self.refresh_token)
@@ -231,7 +230,7 @@ class KeycloakAuthenticator:
     def is_token_valid(self) -> bool:
         """
         Check if the current access token is valid.
-        
+
         Returns:
             True if token is valid, False otherwise
         """
@@ -243,16 +242,16 @@ class KeycloakAuthenticator:
         try:
             introspection = self.introspect_token()
             return introspection.get("active", False)
-        except:
+        except Exception:
             return False
 
-    def get_authorization_header(self) -> Dict[str, str]:
+    def get_authorization_header(self) -> dict[str, str]:
         """
         Get HTTP Authorization header for API requests.
-        
+
         Returns:
             Dict with Authorization header
-            
+
         Example:
             headers = auth.get_authorization_header()
             response = requests.get(url, headers=headers)
@@ -266,6 +265,7 @@ class KeycloakAuthenticator:
 
 if __name__ == "__main__":
     import sys
+
     from dotenv import load_dotenv
 
     load_dotenv()
@@ -277,7 +277,7 @@ if __name__ == "__main__":
     try:
         # Initialize authenticator
         auth = KeycloakAuthenticator()
-        print(f"\n✅ Initialized Keycloak client")
+        print("\n✅ Initialized Keycloak client")
         print(f"   Server: {auth.server_url}")
         print(f"   Realm: {auth.realm}")
         print(f"   Client ID: {auth.client_id}")
@@ -288,7 +288,7 @@ if __name__ == "__main__":
         print("=" * 70)
 
         token_response = auth.authenticate_client_credentials()
-        print(f"\n✅ Authentication successful!")
+        print("\n✅ Authentication successful!")
         print(f"   Access Token: {token_response['access_token'][:50]}...")
         print(f"   Token Type: {token_response['token_type']}")
         print(f"   Expires In: {token_response['expires_in']} seconds")
@@ -299,7 +299,7 @@ if __name__ == "__main__":
         print("=" * 70)
 
         headers = auth.get_authorization_header()
-        print(f"\n✅ Authorization header:")
+        print("\n✅ Authorization header:")
         print(f"   {headers}")
 
         # Check token validity
@@ -323,7 +323,7 @@ if __name__ == "__main__":
         print("=" * 70)
 
         auth.logout()
-        print(f"\n✅ Logged out successfully")
+        print("\n✅ Logged out successfully")
         print(f"   Token valid after logout: {auth.is_token_valid()}")
 
         print("\n" + "=" * 70)
@@ -342,5 +342,6 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"\n❌ Test failed: {e}")
         import traceback
+
         traceback.print_exc()
         sys.exit(1)

@@ -8,7 +8,6 @@ import hashlib
 import logging
 import os
 import secrets
-from typing import Dict, Optional
 from urllib.parse import urlencode
 
 import requests
@@ -26,11 +25,11 @@ class KeycloakOAuth:
 
     def __init__(
         self,
-        server_url: Optional[str] = None,
+        server_url: str | None = None,
         realm: str = "creim",
-        client_id: Optional[str] = None,
-        client_secret: Optional[str] = None,
-        redirect_uri: Optional[str] = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        redirect_uri: str | None = None,
     ):
         """
         Initialize Keycloak OAuth client.
@@ -60,9 +59,9 @@ class KeycloakOAuth:
         self.logout_endpoint = f"{self.server_url}/realms/{self.realm}/protocol/openid-connect/logout"
 
         # Stored tokens
-        self.access_token: Optional[str] = None
-        self.refresh_token: Optional[str] = None
-        self.id_token: Optional[str] = None
+        self.access_token: str | None = None
+        self.refresh_token: str | None = None
+        self.id_token: str | None = None
 
     def decode_state(self, encoded_state: str) -> tuple[str, str]:
         """
@@ -88,7 +87,7 @@ class KeycloakOAuth:
 
             return state_data["csrf"], state_data["verifier"]
         except Exception as e:
-            raise ValueError(f"Invalid state parameter: {e}")
+            raise ValueError(f"Invalid state parameter: {e}") from e
 
     def generate_pkce_pair(self) -> tuple[str, str]:
         """
@@ -107,7 +106,7 @@ class KeycloakOAuth:
 
         return code_verifier, code_challenge
 
-    def get_authorization_url(self, state: Optional[str] = None) -> tuple[str, str, str]:
+    def get_authorization_url(self, state: str | None = None) -> tuple[str, str, str]:
         """
         Generate authorization URL to redirect user to Keycloak login page.
 
@@ -150,7 +149,7 @@ class KeycloakOAuth:
 
         return auth_url, encoded_state, code_verifier
 
-    def exchange_code_for_token(self, code: str, code_verifier: str) -> Dict[str, str]:
+    def exchange_code_for_token(self, code: str, code_verifier: str) -> dict[str, str]:
         """
         Exchange authorization code for access token.
 
@@ -201,10 +200,10 @@ class KeycloakOAuth:
 
         except requests.exceptions.HTTPError as e:
             logger.error(f"Token exchange HTTP error: {e.response.status_code} - {e.response.text}")
-            raise Exception(f"Token exchange failed: HTTP {e.response.status_code} - {e.response.text}")
+            raise Exception(f"Token exchange failed: HTTP {e.response.status_code} - {e.response.text}") from e
         except Exception as e:
             logger.error(f"Token exchange error: {str(e)}")
-            raise Exception(f"Token exchange failed: {str(e)}")
+            raise Exception(f"Token exchange failed: {str(e)}") from e
 
     def refresh_access_token(self, refresh_token: str) -> dict[str, str]:
         """
@@ -242,11 +241,11 @@ class KeycloakOAuth:
             return token_data
 
         except requests.exceptions.HTTPError as e:
-            raise Exception(f"Token refresh failed: HTTP {e.response.status_code} - {e.response.text}")
+            raise Exception(f"Token refresh failed: HTTP {e.response.status_code} - {e.response.text}") from e
         except Exception as e:
-            raise Exception(f"Token refresh failed: {str(e)}")
+            raise Exception(f"Token refresh failed: {str(e)}") from e
 
-    def get_user_info(self, access_token: Optional[str] = None) -> Dict:
+    def get_user_info(self, access_token: str | None = None) -> dict:
         """
         Get user information from access token.
 
@@ -280,12 +279,12 @@ class KeycloakOAuth:
 
         except requests.exceptions.HTTPError as e:
             logger.error(f"Userinfo HTTP error: {e.response.status_code} - {e.response.text}")
-            raise Exception(f"Failed to get user info: HTTP {e.response.status_code} - {e.response.text}")
+            raise Exception(f"Failed to get user info: HTTP {e.response.status_code} - {e.response.text}") from e
         except Exception as e:
             logger.error(f"Userinfo error: {str(e)}")
-            raise Exception(f"Failed to get user info: {str(e)}")
+            raise Exception(f"Failed to get user info: {str(e)}") from e
 
-    def logout(self, refresh_token: Optional[str] = None, redirect_uri: Optional[str] = None) -> str:
+    def logout(self, refresh_token: str | None = None, redirect_uri: str | None = None) -> str:
         """
         Logout and get logout URL.
 
@@ -332,7 +331,7 @@ class KeycloakOAuth:
 
         return logout_url
 
-    def get_authorization_header(self, access_token: Optional[str] = None) -> Dict[str, str]:
+    def get_authorization_header(self, access_token: str | None = None) -> dict[str, str]:
         """
         Get HTTP Authorization header for API requests.
 

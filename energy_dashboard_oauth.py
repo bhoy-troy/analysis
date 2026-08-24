@@ -43,8 +43,7 @@ def init_oauth_client():
         except ValueError as e:
             logger.error(f"OAuth configuration error: {e}")
             st.error(f"❌ Configuration error: {e}")
-            st.info(
-                """
+            st.info("""
                 Please configure the following in your `.env` file:
                 ```
                 KEYCLOAK_SERVER_URL=https://lemur-10.cloud-iam.com/auth
@@ -52,8 +51,7 @@ def init_oauth_client():
                 KEYCLOAK_CLIENT_ID=your-client-id
                 KEYCLOAK_REDIRECT_URI=http://localhost:8501
                 ```
-                """
-            )
+                """)
             st.stop()
 
 
@@ -162,15 +160,13 @@ def login_page():
     st.title("🔒 Energy Dashboard Login")
     st.markdown("Click the button below to sign in with Keycloak")
 
-    st.info(
-        """
+    st.info("""
         **You will be redirected to the Keycloak login page**
 
         ✓ Secure authentication via OAuth 2.0
         ✓ No credentials stored in the app
         ✓ Single Sign-On (SSO) support
-        """
-    )
+        """)
 
     try:
         # Generate authorization URL
@@ -258,14 +254,13 @@ elif "username" in st.session_state:
 
 st.sidebar.markdown("---")
 
-if st.sidebar.button("🚪 Logout", width='stretch'):
+if st.sidebar.button("🚪 Logout", width="stretch"):
     logout()
 
 # Main content
 st.success("✅ Successfully authenticated via Keycloak OAuth 2.0!")
 
-st.markdown(
-    """
+st.markdown("""
     ## Authentication Details
 
     You have been authenticated using the **OAuth 2.0 Authorization Code flow** with PKCE.
@@ -282,8 +277,7 @@ st.markdown(
     - ✅ Industry-standard OAuth 2.0 protocol
     - 🔐 PKCE prevents authorization code interception
     - 🎫 Single Sign-On (SSO) if configured
-    """
-)
+    """)
 
 # Show user information
 if st.session_state.get("user_email"):
@@ -299,8 +293,7 @@ if st.session_state.get("user_email"):
 
 st.markdown("---")
 
-st.info(
-    """
+st.info("""
     **Next Steps:**
 
     1. Copy this authentication logic to `energy_dashboard/app.py`
@@ -309,5 +302,4 @@ st.info(
     4. Set redirect URI in Keycloak to match your Streamlit app URL
 
     See `utils/keycloak_oauth.py` for the implementation.
-    """
-)
+    """)
