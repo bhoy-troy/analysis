@@ -1,0 +1,40 @@
+name: Code Quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  formatting-and-linting:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          pip install black isort ruff mypy bandit
+
+      - name: Check formatting (Black)
+        run: black --check --line-length 120 --target-version py313 .
+
+      - name: Check import sorting (isort)
+        run: isort --check-only --profile black --line-length 120 .
+
+      - name: Lint (Ruff)
+        run: ruff check .
+
+      - name: Type check (mypy)
+        run: mypy --ignore-missing-imports --no-error-summary .
+        continue-on-error: true
+
+      - name: Security scan (Bandit)
+        run: bandit -r . -x ./.venv,./tests --severity-level medium
+        continue-on-error: true

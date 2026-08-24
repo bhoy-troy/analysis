@@ -36,6 +36,11 @@ lint-fix:
 	ruff check --fix .
 	@echo "✅ Linting complete!"
 
+lint-fix-unsafe:
+	@echo "Running ruff with auto-fix..."
+	ruff check --fix --unsafe-fixes .
+	@echo "✅ Linting complete!"
+
 type-check:
 	@echo "Running mypy..."
 	mypy --install-types --non-interactive --ignore-missing-imports .
