@@ -205,7 +205,8 @@ st.markdown("---")
 
 # ── Section 3: Educational Content ───────────────────────────────────────────
 with st.expander("📚 Understanding Power Factor Correction"):
-    st.markdown("""
+    st.markdown(
+        """
     ### What is Power Factor?
 
     Power factor (PF) is the ratio of real power (kW) to apparent power (kVA):
@@ -240,7 +241,8 @@ with st.expander("📚 Understanding Power Factor Correction"):
     - **Maximum:** 0.99 (diminishing returns above this)
 
     Going above 0.95 provides minimal additional savings while requiring larger capacitors.
-    """.format(INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]))
+    """.format(INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"])
+    )
 
 # ── Section 4: Facility Analysis (if data loaded) ────────────────────────────
 if data_available:

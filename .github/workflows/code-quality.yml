@@ -20,13 +20,13 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install black isort ruff mypy bandit
+          pip install isort ruff mypy bandit
 
       - name: Check import sorting (isort)
         run: isort --check-only --profile black --line-length 120 energy_dashboard pages utils
 
-      - name: Format (Ruff)
-        run: ruff format energy_dashboard pages utils
+      - name: Format check (Ruff)
+        run: ruff format --check energy_dashboard pages utils
 
       - name: Lint (Ruff)
         run: ruff check energy_dashboard pages utils

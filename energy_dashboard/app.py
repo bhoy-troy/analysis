@@ -335,15 +335,8 @@ def login_page():
             logger.info(f"Generated Keycloak login URL: {auth_url[:50]}...")
             logger.info("OAuth state encoded in URL (no cookies required)")
 
-        # HTML link with target="_top" to escape Streamlit Cloud iframe
-        st.markdown(
-            f'<a href="{st.session_state.oauth_url}" target="_top" '
-            f'style="display:inline-block;width:100%;padding:0.75rem 1rem;'
-            f"background-color:#FF4B4B;color:white;text-align:center;"
-            f"text-decoration:none;border-radius:0.5rem;font-weight:600;"
-            f'font-size:1rem;">🔐 Sign In</a>',
-            unsafe_allow_html=True,
-        )
+        # Use st.link_button which handles Streamlit Cloud iframe navigation
+        st.link_button("🔐 Sign In", st.session_state.oauth_url, use_container_width=True)
 
         st.markdown("---")
         st.caption("Click the button above to sign in. You will be redirected to the Keycloak login page.")
@@ -464,35 +457,20 @@ with col2:
 st.sidebar.header("Data Selection")
 st.sidebar.info(f"Gateway ID: {GATEWAY_ID}")
 
-# Date range selection - automatically defaults to previous full month
+# Date range selection - defaults to current month (1st to today)
 today = datetime.now(UTC).date()
-
-# Calculate first day of previous month
 first_of_current_month = today.replace(day=1)
-last_day_of_prev_month = first_of_current_month - timedelta(days=1)
-first_day_of_prev_month = last_day_of_prev_month.replace(day=1)
-
-# Calculate number of days in previous month
-days_in_prev_month = (last_day_of_prev_month - first_day_of_prev_month).days + 1
-
-# Default to full previous month
-default_start = first_day_of_prev_month
-default_end = last_day_of_prev_month
+days_in_current_month = (today - first_of_current_month).days + 1
 
 end_date = st.sidebar.date_input(
     "End Date",
-    value=default_end,
+    value=today,
 )
 
-days_back = st.sidebar.slider("Days to load", min_value=1, max_value=31, value=days_in_prev_month)
+days_back = st.sidebar.slider("Days to load", min_value=1, max_value=31, value=days_in_current_month)
 start_date = end_date - timedelta(days=days_back - 1)  # -1 to include end_date
 
 st.sidebar.info(f"Date range: {start_date} to {end_date} ({days_back} days)")
-
-# Show month name if loading a full month
-if days_back == days_in_prev_month and start_date == first_day_of_prev_month:
-    month_name = first_day_of_prev_month.strftime("%B %Y")
-    st.sidebar.success(f"📅 Loading full month: {month_name}")
 
 # Add a load data button to force refresh
 load_data = st.sidebar.button("🔄 Refresh Data", width="stretch", type="primary")
