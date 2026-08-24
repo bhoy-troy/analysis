@@ -724,6 +724,18 @@ with tab1:
     st.subheader(f"Energy profile — kW, kVA, kVAr & Max Demand (MIC: {MIC} kW)")
     fig = go.Figure()
 
+    # Add kWh energy usage as bars on secondary y-axis
+    if "kWh" in df.columns:
+        fig.add_trace(
+            go.Bar(
+                x=df["timestamp"],
+                y=df["kWh"],
+                name="Energy (kWh)",
+                marker_color="rgba(34, 197, 94, 0.3)",
+                yaxis="y2",
+            )
+        )
+
     # Add all power traces
     for col, display_name, dash, width, color in [
         ("Total kW", "kW Real Power", "solid", 2, "#3B82F6"),
@@ -797,8 +809,10 @@ with tab1:
     fig.update_layout(
         xaxis={"title": "Timestamp"},
         yaxis={"title": "Power (kW / kVA / kVAr)"},
+        yaxis2={"title": "Energy (kWh)", "overlaying": "y", "side": "right", "showgrid": False},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         hovermode="x unified",
+        bargap=0.1,
     )
     st.plotly_chart(fig, width="stretch")
 
@@ -870,23 +884,49 @@ with tab1:
         - Consistent load profile (avoid sudden spikes)
         """)
 
-    # 15-minute interval energy usage from meter readings
+    # Energy usage bar chart with resolution selector
     st.markdown("---")
-    st.subheader("Energy Usage per 15-Minute Interval")
+    st.subheader("Energy Usage")
 
     if "kWh" in df.columns:
+        resolution = st.radio(
+            "Resolution",
+            ["15-Minute", "Daily", "Weekly"],
+            horizontal=True,
+            key="energy_resolution",
+        )
+
+        if resolution == "15-Minute":
+            plot_df = df[["timestamp", "kWh"]].copy()
+            x_title = "Timestamp"
+            y_label = "kWh per 15 min"
+        elif resolution == "Daily":
+            plot_df = df[["timestamp", "kWh"]].copy()
+            plot_df["date"] = plot_df["timestamp"].dt.date
+            plot_df = plot_df.groupby("date", as_index=False)["kWh"].sum()
+            plot_df["timestamp"] = pd.to_datetime(plot_df["date"])
+            x_title = "Date"
+            y_label = "kWh per day"
+        else:  # Weekly
+            plot_df = df[["timestamp", "kWh"]].copy()
+            plot_df["week_start"] = plot_df["timestamp"].dt.to_period("W").apply(lambda p: p.start_time)
+            plot_df = plot_df.groupby("week_start", as_index=False)["kWh"].sum()
+            plot_df["timestamp"] = plot_df["week_start"]
+            x_title = "Week Starting"
+            y_label = "kWh per week"
+
         fig_interval = go.Figure()
         fig_interval.add_trace(
             go.Bar(
-                x=df["timestamp"],
-                y=df["kWh"],
-                name="Energy (kWh)",
+                x=plot_df["timestamp"],
+                y=plot_df["kWh"],
+                name=y_label,
                 marker_color="#3B82F6",
             )
         )
         fig_interval.update_layout(
-            xaxis={"title": "Timestamp"},
-            yaxis={"title": "Energy (kWh)"},
+            xaxis={"title": x_title},
+            yaxis={"title": f"Energy ({y_label})"},
             hovermode="x unified",
             bargap=0.1,
         )
@@ -894,13 +934,16 @@ with tab1:
 
         col1, col2, col3, col4 = st.columns(4)
         total_kwh = df["kWh"].sum()
-        avg_kwh = df["kWh"].mean()
-        max_kwh = df["kWh"].max()
-        max_kwh_time = df.loc[df["kWh"].idxmax(), "timestamp"] if max_kwh > 0 else None
+        avg_kwh = plot_df["kWh"].mean()
+        max_kwh = plot_df["kWh"].max()
+        max_kwh_time = plot_df.loc[plot_df["kWh"].idxmax(), "timestamp"] if max_kwh > 0 else None
         col1.metric("Total Energy", f"{total_kwh:,.1f} kWh")
-        col2.metric("Avg per Interval", f"{avg_kwh:.2f} kWh")
-        col3.metric("Peak Interval", f"{max_kwh:.2f} kWh")
-        col4.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d %H:%M") if max_kwh_time else "N/A")
+        col2.metric(f"Avg per {resolution}", f"{avg_kwh:.2f} kWh")
+        col3.metric(f"Peak {resolution}", f"{max_kwh:.2f} kWh")
+        if resolution == "15-Minute":
+            col4.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d %H:%M") if max_kwh_time else "N/A")
+        else:
+            col4.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d") if max_kwh_time else "N/A")
     else:
         st.warning("No kWh meter data available (register 30096).")
 
