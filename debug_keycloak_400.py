@@ -4,7 +4,6 @@ Debug 400 errors from Keycloak authentication.
 This script shows the exact error message and common fixes.
 """
 
-import json
 import os
 
 import requests
@@ -22,7 +21,7 @@ print("=" * 70)
 print("KEYCLOAK 400 ERROR DEBUGGER")
 print("=" * 70)
 
-print(f"\n📋 Configuration:")
+print("\n📋 Configuration:")
 print(f"   Server: {SERVER_URL}")
 print(f"   Realm: {REALM}")
 print(f"   Client ID: {CLIENT_ID}")
@@ -45,7 +44,7 @@ data1 = {
 if CLIENT_SECRET:
     data1["client_secret"] = CLIENT_SECRET
 
-print(f"\n📤 Request data:")
+print("\n📤 Request data:")
 for key, value in data1.items():
     if key == "client_secret":
         print(f"   {key}: ***")
@@ -63,35 +62,35 @@ try:
         print(f"   Access token: {token_data['access_token'][:30]}...")
         print(f"   Expires in: {token_data['expires_in']}s")
     else:
-        print(f"❌ FAILED")
+        print("❌ FAILED")
         try:
             error_data = response1.json()
-            print(f"\n🔴 Error Details:")
+            print("\n🔴 Error Details:")
             print(f"   Error: {error_data.get('error', 'unknown')}")
             print(f"   Description: {error_data.get('error_description', 'No description')}")
 
             # Analyze the error
-            error_type = error_data.get('error', '')
+            error_type = error_data.get("error", "")
 
-            if error_type == 'unauthorized_client':
-                print(f"\n💡 FIX: The client is not authorized for this grant type")
-                print(f"   In Keycloak Admin Console:")
+            if error_type == "unauthorized_client":
+                print("\n💡 FIX: The client is not authorized for this grant type")
+                print("   In Keycloak Admin Console:")
                 print(f"   1. Go to: Clients → {CLIENT_ID}")
-                print(f"   2. Settings tab → Enable 'Service Accounts Enabled'")
-                print(f"   3. Set Access Type to 'confidential'")
-                print(f"   4. Save")
+                print("   2. Settings tab → Enable 'Service Accounts Enabled'")
+                print("   3. Set Access Type to 'confidential'")
+                print("   4. Save")
 
-            elif error_type == 'invalid_client':
-                print(f"\n💡 FIX: Client authentication failed")
-                print(f"   Possible causes:")
-                print(f"   1. Client ID is incorrect")
-                print(f"   2. Client secret is incorrect (check Credentials tab)")
+            elif error_type == "invalid_client":
+                print("\n💡 FIX: Client authentication failed")
+                print("   Possible causes:")
+                print("   1. Client ID is incorrect")
+                print("   2. Client secret is incorrect (check Credentials tab)")
                 print(f"   3. Client doesn't exist in realm '{REALM}'")
 
-            elif error_type == 'invalid_request':
-                print(f"\n💡 FIX: Request is malformed or missing required parameters")
+            elif error_type == "invalid_request":
+                print("\n💡 FIX: Request is malformed or missing required parameters")
 
-        except:
+        except Exception:
             print(f"   Raw response: {response1.text}")
 
 except Exception as e:
@@ -116,7 +115,7 @@ if username and password:
     if CLIENT_SECRET:
         data2["client_secret"] = CLIENT_SECRET
 
-    print(f"\n📤 Request data:")
+    print("\n📤 Request data:")
     for key, value in data2.items():
         if key in ["client_secret", "password"]:
             print(f"   {key}: ***")
@@ -135,36 +134,36 @@ if username and password:
             print(f"   Expires in: {token_data['expires_in']}s")
             print(f"   Refresh token: {'Yes' if token_data.get('refresh_token') else 'No'}")
         else:
-            print(f"❌ FAILED")
+            print("❌ FAILED")
             try:
                 error_data = response2.json()
-                print(f"\n🔴 Error Details:")
+                print("\n🔴 Error Details:")
                 print(f"   Error: {error_data.get('error', 'unknown')}")
                 print(f"   Description: {error_data.get('error_description', 'No description')}")
 
                 # Analyze the error
-                error_type = error_data.get('error', '')
+                error_type = error_data.get("error", "")
 
-                if error_type == 'unauthorized_client':
-                    print(f"\n💡 FIX: Client not configured for password grant")
-                    print(f"   In Keycloak Admin Console:")
+                if error_type == "unauthorized_client":
+                    print("\n💡 FIX: Client not configured for password grant")
+                    print("   In Keycloak Admin Console:")
                     print(f"   1. Go to: Clients → {CLIENT_ID}")
-                    print(f"   2. Settings tab → Enable 'Direct Access Grants Enabled'")
-                    print(f"   3. Save")
+                    print("   2. Settings tab → Enable 'Direct Access Grants Enabled'")
+                    print("   3. Save")
 
-                elif error_type == 'invalid_grant':
-                    print(f"\n💡 FIX: Invalid user credentials")
-                    print(f"   Possible causes:")
-                    print(f"   1. Wrong username or password")
+                elif error_type == "invalid_grant":
+                    print("\n💡 FIX: Invalid user credentials")
+                    print("   Possible causes:")
+                    print("   1. Wrong username or password")
                     print(f"   2. User doesn't exist in realm '{REALM}'")
-                    print(f"   3. User account is disabled")
-                    print(f"   4. User credentials have expired")
+                    print("   3. User account is disabled")
+                    print("   4. User credentials have expired")
 
-                elif error_type == 'invalid_client':
-                    print(f"\n💡 FIX: Client authentication failed")
-                    print(f"   Check client ID and secret")
+                elif error_type == "invalid_client":
+                    print("\n💡 FIX: Client authentication failed")
+                    print("   Check client ID and secret")
 
-            except:
+            except Exception:
                 print(f"   Raw response: {response2.text}")
 
     except Exception as e:
@@ -186,20 +185,20 @@ try:
     if response3.status_code == 200:
         config = response3.json()
         print(f"\n✅ Realm '{REALM}' exists and is accessible")
-        print(f"\n📋 Available Endpoints:")
+        print("\n📋 Available Endpoints:")
         print(f"   Token: {config.get('token_endpoint')}")
         print(f"   Userinfo: {config.get('userinfo_endpoint')}")
         print(f"   Authorization: {config.get('authorization_endpoint')}")
 
-        print(f"\n🔑 Supported Grant Types:")
-        for grant in config.get('grant_types_supported', []):
+        print("\n🔑 Supported Grant Types:")
+        for grant in config.get("grant_types_supported", []):
             print(f"   - {grant}")
 
     elif response3.status_code == 404:
         print(f"\n❌ Realm '{REALM}' not found")
-        print(f"\n💡 FIX:")
-        print(f"   1. Check realm name spelling (case-sensitive)")
-        print(f"   2. Verify realm exists in Keycloak admin console")
+        print("\n💡 FIX:")
+        print("   1. Check realm name spelling (case-sensitive)")
+        print("   2. Verify realm exists in Keycloak admin console")
         print(f"   3. Try visiting: {SERVER_URL}/admin")
 
     else:

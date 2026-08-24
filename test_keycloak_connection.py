@@ -6,7 +6,6 @@ Run this to identify authentication issues.
 
 import os
 import sys
-from typing import Dict
 
 import requests
 from dotenv import load_dotenv
@@ -49,7 +48,7 @@ def print_info(text: str):
     print(f"{BLUE}ℹ️  {text}{RESET}")
 
 
-def check_environment_variables() -> Dict[str, str]:
+def check_environment_variables() -> dict[str, str]:
     """Check if all required environment variables are set."""
     print_header("Step 1: Checking Environment Variables")
 
@@ -169,7 +168,7 @@ def test_realm_configuration(server_url: str, realm: str) -> bool:
         return False
 
 
-def test_client_authentication(config: Dict[str, str]) -> bool:
+def test_client_authentication(config: dict[str, str]) -> bool:
     """Test client authentication."""
     print_header("Step 4: Testing Client Authentication")
 
@@ -239,7 +238,7 @@ def test_client_authentication(config: Dict[str, str]) -> bool:
         return None
 
 
-def test_user_authentication(config: Dict[str, str]) -> bool:
+def test_user_authentication(config: dict[str, str]) -> bool:
     """Test user password authentication (interactive)."""
     print_header("Step 5: Testing User Password Authentication (Optional)")
 
@@ -248,7 +247,7 @@ def test_user_authentication(config: Dict[str, str]) -> bool:
     try:
         test_auth = input("\nDo you want to test with username/password? (y/N): ").strip().lower()
 
-        if test_auth != 'y':
+        if test_auth != "y":
             print_info("Skipping user authentication test")
             return None
 
@@ -390,5 +389,6 @@ if __name__ == "__main__":
     except Exception as e:
         print_error(f"\n\nUnexpected error: {e}")
         import traceback
+
         traceback.print_exc()
         sys.exit(1)

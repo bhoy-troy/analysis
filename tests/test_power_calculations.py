@@ -305,8 +305,8 @@ def test_verify_power_readings_df_some_invalid():
 
     result = verify_power_readings_df(df, tolerance=0.02)
 
-    assert result["is_valid"].iloc[0] == True
-    assert result["is_valid"].iloc[1] == False
+    assert result["is_valid"].iloc[0]
+    assert not result["is_valid"].iloc[1]
     assert result["kva_deviation_pct"].iloc[1] > 2.0
 
 
@@ -324,7 +324,7 @@ def test_verify_power_readings_df_custom_columns():
 
     result = verify_power_readings_df(df, kw_col="kW", kvar_col="kVAr", kva_col="kVA", pf_col="PF", tolerance=0.02)
 
-    assert result["is_valid"].iloc[0] == True
+    assert result["is_valid"].iloc[0]
 
 
 def test_verify_power_readings_df_empty():

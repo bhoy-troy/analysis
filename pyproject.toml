@@ -74,6 +74,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 "energy_dashboard/app.py" = ["E402"]
+"keycloak_authentication.ipynb" = ["B904", "B018", "E402", "E722"]
 
 [tool.mypy]
 python_version = "3.13"
