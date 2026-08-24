@@ -28,9 +28,9 @@ logger.info("Environment variables loaded")
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
 AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-DYNAMODB_TABLE_ENERGY = os.getenv("DYNAMODB_TABLE_ENERGY", "energy")
-DYNAMODB_TABLE_ENERGY_DEV = os.getenv("DYNAMODB_TABLE_ENERGY_DEV", "energy_dev")
-DYNAMODB_TABLE_ENERGY_V2 = os.getenv("DYNAMODB_TABLE_ENERGY_V2", "energy_v2")
+# DYNAMODB_TABLE_ENERGY = os.getenv("DYNAMODB_TABLE_ENERGY", "energy")
+# # DYNAMODB_TABLE_ENERGY_DEV = os.getenv("DYNAMODB_TABLE_ENERGY_DEV", "energy_dev")
+DYNAMODB_TABLE_ENERGY = os.getenv("DYNAMODB_TABLE_ENERGY_V2", "energy_v2")
 
 # Register number → metric name mapping (Rayleigh RIF-400)
 REGISTER_NAME_MAP: dict[str, str] = {
@@ -493,7 +493,7 @@ def query_energy_v2(
     gateway_id: str,
     start_ts: int | float,
     end_ts: int | float,
-    table_name: str = DYNAMODB_TABLE_ENERGY_V2,
+    table_name: str = DYNAMODB_TABLE_ENERGY,
 ) -> list[dict]:
     """
     Query energy_v2 table by gateway and timestamp range.
@@ -580,160 +580,6 @@ def parse_v2_items(
 
     logger.info(f"Parsed {len(rows)} rows from {len(items)} energy_v2 items")
     return rows
-
-
-# ─── Energy Dev Table Operations ──────────────────────────────────────────
-
-
-def put_energy_dev_reading(
-    gateway_id: str,
-    timestamp: int,
-    device_id: int,
-    values: str,
-    data: dict[str, Any] | None = None,
-) -> dict:
-    """
-    Store an energy reading in the energy_dev table.
-
-    Args:
-        gateway_id: Gateway identifier
-        timestamp: Unix timestamp (seconds)
-        device_id: Device identifier
-        values: Values as string
-        data: Additional data fields
-
-    Returns:
-        dict: Response from DynamoDB
-
-    Raises:
-        DynamoDBError: If operation fails
-    """
-    logger.info(f"Storing dev energy reading for gateway {gateway_id}, device {device_id}")
-
-    try:
-        table = get_table(DYNAMODB_TABLE_ENERGY_DEV)
-
-        item = {
-            "gateway_id": gateway_id,
-            "timestamp": timestamp,
-            "device_id": device_id,
-            "values": values,
-        }
-
-        if data:
-            item.update(python_to_dynamodb(data))
-
-        response = table.put_item(Item=item)
-        logger.debug(f"Successfully stored dev reading for gateway {gateway_id}")
-        return response  # type: ignore[no-any-return]
-
-    except (BotoCoreError, ClientError) as e:
-        logger.error(f"Failed to store dev energy reading: {e}")
-        raise DynamoDBError(f"Failed to store dev energy reading: {e}") from e
-
-
-def query_by_device_id(
-    device_id: int,
-    start_timestamp: int | None = None,
-    end_timestamp: int | None = None,
-    limit: int | None = None,
-) -> list[dict]:
-    """
-    Query energy readings by device ID using DeviceIdIndex.
-
-    Args:
-        device_id: Device identifier
-        start_timestamp: Start timestamp (inclusive)
-        end_timestamp: End timestamp (inclusive)
-        limit: Maximum number of items to return
-
-    Returns:
-        list[dict]: List of energy readings
-
-    Raises:
-        DynamoDBError: If operation fails
-    """
-    logger.info(f"Querying energy readings for device {device_id}")
-
-    try:
-        table = get_table(DYNAMODB_TABLE_ENERGY_DEV)
-
-        # Build key condition
-        if start_timestamp and end_timestamp:
-            key_condition = Key("device_id").eq(device_id) & Key("timestamp").between(start_timestamp, end_timestamp)
-        elif start_timestamp:
-            key_condition = Key("device_id").eq(device_id) & Key("timestamp").gte(start_timestamp)
-        elif end_timestamp:
-            key_condition = Key("device_id").eq(device_id) & Key("timestamp").lte(end_timestamp)
-        else:
-            key_condition = Key("device_id").eq(device_id)  # type: ignore[assignment]
-
-        # Execute query on GSI
-        query_params: dict[str, Any] = {"IndexName": "DeviceIdIndex", "KeyConditionExpression": key_condition}
-        if limit:
-            query_params["Limit"] = limit
-
-        response = table.query(**query_params)
-        items = response.get("Items", [])
-
-        logger.info(f"Found {len(items)} readings for device {device_id}")
-        return [dynamodb_to_python(item) for item in items]
-
-    except (BotoCoreError, ClientError) as e:
-        logger.error(f"Failed to query by device ID: {e}")
-        raise DynamoDBError(f"Failed to query by device ID: {e}") from e
-
-
-def query_by_values(
-    values: str,
-    start_timestamp: int | None = None,
-    end_timestamp: int | None = None,
-    limit: int | None = None,
-) -> list[dict]:
-    """
-    Query energy readings by values using ValuesIndex.
-
-    Args:
-        values: Values string
-        start_timestamp: Start timestamp (inclusive)
-        end_timestamp: End timestamp (inclusive)
-        limit: Maximum number of items to return
-
-    Returns:
-        list[dict]: List of energy readings
-
-    Raises:
-        DynamoDBError: If operation fails
-    """
-    logger.info(f"Querying energy readings for values: {values}")
-
-    try:
-        table = get_table(DYNAMODB_TABLE_ENERGY_DEV)
-
-        # Build key condition
-        if start_timestamp and end_timestamp:
-            key_condition = Key("values").eq(values) & Key("timestamp").between(start_timestamp, end_timestamp)
-        elif start_timestamp:
-            key_condition = Key("values").eq(values) & Key("timestamp").gte(start_timestamp)
-        elif end_timestamp:
-            key_condition = Key("values").eq(values) & Key("timestamp").lte(end_timestamp)
-        else:
-            key_condition = Key("values").eq(values)  # type: ignore[assignment]
-
-        # Execute query on GSI
-        query_params: dict[str, Any] = {"IndexName": "ValuesIndex", "KeyConditionExpression": key_condition}
-        if limit:
-            query_params["Limit"] = limit
-
-        response = table.query(**query_params)
-        items = response.get("Items", [])
-
-        logger.info(f"Found {len(items)} readings for values: {values}")
-        return [dynamodb_to_python(item) for item in items]
-
-    except (BotoCoreError, ClientError) as e:
-        logger.error(f"Failed to query by values: {e}")
-        raise DynamoDBError(f"Failed to query by values: {e}") from e
 
 
 # ─── Batch Operations ─────────────────────────────────────────────────────

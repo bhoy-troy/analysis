@@ -335,25 +335,15 @@ def login_page():
             logger.info(f"Generated Keycloak login URL: {auth_url[:50]}...")
             logger.info("OAuth state encoded in URL (no cookies required)")
 
-        # Show the login button with JavaScript redirect (same tab)
-        # st.link_button opens new tabs, so we use button + meta refresh
-        if st.button("🔐 Sign In", type="primary", use_container_width=True):
-            # Use meta refresh to redirect in the same tab
-            st.markdown(
-                f'<meta http-equiv="refresh" content="0; url={st.session_state.oauth_url}">',
-                unsafe_allow_html=True,
-            )
-            # Also try JavaScript as backup
-            st.markdown(
-                f"""
-                <script>
-                    window.top.location.href = "{st.session_state.oauth_url}";
-                </script>
-                """,
-                unsafe_allow_html=True,
-            )
-            st.info("Redirecting to Keycloak...")
-            st.stop()
+        # HTML link with target="_top" to escape Streamlit Cloud iframe
+        st.markdown(
+            f'<a href="{st.session_state.oauth_url}" target="_top" '
+            f'style="display:inline-block;width:100%;padding:0.75rem 1rem;'
+            f"background-color:#FF4B4B;color:white;text-align:center;"
+            f"text-decoration:none;border-radius:0.5rem;font-weight:600;"
+            f'font-size:1rem;">🔐 Sign In</a>',
+            unsafe_allow_html=True,
+        )
 
         st.markdown("---")
         st.caption("Click the button above to sign in. You will be redirected to the Keycloak login page.")
