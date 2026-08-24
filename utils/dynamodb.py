@@ -572,11 +572,13 @@ def parse_v2_items(
             logger.warning(f"Skipping non-numeric value for register {reg}: {item.get('value')}")
             continue
 
-        rows.append({
-            "timestamp": dynamodb_to_python(item.get("timestamp", 0)),
-            "name": name,
-            "value": value,
-        })
+        rows.append(
+            {
+                "timestamp": dynamodb_to_python(item.get("timestamp", 0)),
+                "name": name,
+                "value": value,
+            }
+        )
 
     logger.info(f"Parsed {len(rows)} rows from {len(items)} energy_v2 items")
     return rows

@@ -54,8 +54,8 @@ class KeycloakAuthenticator:
 
         # Store current tokens
         self.access_token = None
-        self.refresh_token  = None
-        self.token_info  = None
+        self.refresh_token = None
+        self.token_info = None
 
     def authenticate_password(self, username: str, password: str) -> dict[str, str]:
         """

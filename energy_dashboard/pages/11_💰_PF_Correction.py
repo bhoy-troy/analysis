@@ -145,19 +145,19 @@ if st.button("Calculate", type="primary"):
             - Real Power: {kw_input:.1f} kW
             - Power Factor: {pf_current_input:.3f}
             - Apparent Power: {kva_before:.1f} kVA
-            - Capacity Charge: €{kva_before * INDUSTRIAL_LEU_TARIFF['duos_capacity_charge_per_kva']:.2f}/month
+            - Capacity Charge: €{kva_before * INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]:.2f}/month
 
             **After Correction:**
             - Real Power: {kw_input:.1f} kW (unchanged)
             - Power Factor: {pf_target_input:.3f}
             - Apparent Power: {kva_after:.1f} kVA
-            - Capacity Charge: €{kva_after * INDUSTRIAL_LEU_TARIFF['duos_capacity_charge_per_kva']:.2f}/month
+            - Capacity Charge: €{kva_after * INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]:.2f}/month
 
             **Savings:**
             - kVA Reduction: {kva_reduction:.1f} kVA
             - Monthly Savings: €{monthly_savings:.2f}
             - Annual Savings: €{annual_savings:,.2f}
-            - Savings Rate: €{INDUSTRIAL_LEU_TARIFF['duos_capacity_charge_per_kva']:.4f} per kVA per month
+            - Savings Rate: €{INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]:.4f} per kVA per month
             """)
     else:
         st.error("Invalid inputs. Check that target PF > current PF and all values are in valid ranges.")
@@ -195,8 +195,8 @@ if st.button("Find Optimal PF", type="primary"):
             st.metric("ROI Ratio", f"€{result['savings_per_kvar']:.2f}/kVAr/year")
 
         st.info(f"""
-        The optimal target of **{result['optimal_pf']:.2f}** provides the best return on investment,
-        delivering **€{result['savings_per_kvar']:.2f}** in annual savings per kVAr of capacitor installed.
+        The optimal target of **{result["optimal_pf"]:.2f}** provides the best return on investment,
+        delivering **€{result["savings_per_kvar"]:.2f}** in annual savings per kVAr of capacitor installed.
         """)
     else:
         st.error("Could not find optimal PF. Check inputs.")

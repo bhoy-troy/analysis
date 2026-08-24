@@ -270,9 +270,7 @@ class KeycloakOAuth:
         logger.info(f"Access token (first 20 chars): {token[:20]}...")
 
         try:
-            response = requests.get(
-                self.userinfo_endpoint, headers={"Authorization": f"Bearer {token}"}, timeout=10
-            )
+            response = requests.get(self.userinfo_endpoint, headers={"Authorization": f"Bearer {token}"}, timeout=10)
             logger.info(f"Userinfo response status: {response.status_code}")
             response.raise_for_status()
             return response.json()

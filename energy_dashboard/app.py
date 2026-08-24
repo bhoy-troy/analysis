@@ -1088,7 +1088,7 @@ with tab1:
 
         col1.metric("Total Energy (Day)", f"{total_energy:.1f} kWh")
         col2.metric("Estimated Day Cost", f"€{total_cost:,.2f}")
-        col3.metric("Highest Peak", f"{max_peak:.1f} kW", delta=f"{(max_peak/MIC)*100:.1f}% of MIC")
+        col3.metric("Highest Peak", f"{max_peak:.1f} kW", delta=f"{(max_peak / MIC) * 100:.1f}% of MIC")
         col4.metric("Avg Power Factor", f"{avg_pf:.3f}")
 
         # Display the table with styling
@@ -1137,21 +1137,21 @@ with tab1:
             **Cost calculation based on Energia Industrial (LEU) Tariff:**
 
             Costs include all actual charges from your energy bill:
-            - **Energy Charges**: €{INDUSTRIAL_LEU_TARIFF['energy_rate']}/kWh base rate
+            - **Energy Charges**: €{INDUSTRIAL_LEU_TARIFF["energy_rate"]}/kWh base rate
             - **Network Charges (DUoS)**:
-              - Standing charge: €{INDUSTRIAL_LEU_TARIFF['duos_standing_charge_monthly']:.2f}/month (prorated hourly)
-              - Capacity charge: €{INDUSTRIAL_LEU_TARIFF['duos_capacity_charge_per_kva']}/kVA × {INDUSTRIAL_LEU_TARIFF['max_import_capacity_kva']} kVA
-              - Day rate: €{INDUSTRIAL_LEU_TARIFF['duos_day_rate']}/kWh (08:00-23:00)
-              - Night rate: €{INDUSTRIAL_LEU_TARIFF['duos_night_rate']}/kWh (23:00-08:00)
-            - **Transmission Charges (TUoS)**: €{INDUSTRIAL_LEU_TARIFF['tuos_day_rate_per_mwh']}/MWh
-            - **Supplier Capacity**: €{INDUSTRIAL_LEU_TARIFF['supplier_capacity_charge_monthly']:.2f}/month (prorated hourly)
+              - Standing charge: €{INDUSTRIAL_LEU_TARIFF["duos_standing_charge_monthly"]:.2f}/month (prorated hourly)
+              - Capacity charge: €{INDUSTRIAL_LEU_TARIFF["duos_capacity_charge_per_kva"]}/kVA × {INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"]} kVA
+              - Day rate: €{INDUSTRIAL_LEU_TARIFF["duos_day_rate"]}/kWh (08:00-23:00)
+              - Night rate: €{INDUSTRIAL_LEU_TARIFF["duos_night_rate"]}/kWh (23:00-08:00)
+            - **Transmission Charges (TUoS)**: €{INDUSTRIAL_LEU_TARIFF["tuos_day_rate_per_mwh"]}/MWh
+            - **Supplier Capacity**: €{INDUSTRIAL_LEU_TARIFF["supplier_capacity_charge_monthly"]:.2f}/month (prorated hourly)
             - **Market Charges**: Imperfections, Market Operator, Currency Adjustment
-            - **Levies**: PSO Levy (€{INDUSTRIAL_LEU_TARIFF['pso_levy_monthly']:.2f}/month), EEOS
-            - **Electricity Tax**: €{INDUSTRIAL_LEU_TARIFF['electricity_tax']}/kWh
-            - **VAT**: {INDUSTRIAL_LEU_TARIFF['vat_rate']*100:.0f}%
+            - **Levies**: PSO Levy (€{INDUSTRIAL_LEU_TARIFF["pso_levy_monthly"]:.2f}/month), EEOS
+            - **Electricity Tax**: €{INDUSTRIAL_LEU_TARIFF["electricity_tax"]}/kWh
+            - **VAT**: {INDUSTRIAL_LEU_TARIFF["vat_rate"] * 100:.0f}%
 
-            **Total estimated cost for {selected_date.strftime('%Y-%m-%d')}**: €{total_cost:,.2f}
-            **Average cost per kWh**: €{(total_cost/total_energy) if total_energy > 0 else 0:.4f}/kWh (all-in rate)
+            **Total estimated cost for {selected_date.strftime("%Y-%m-%d")}**: €{total_cost:,.2f}
+            **Average cost per kWh**: €{(total_cost / total_energy) if total_energy > 0 else 0:.4f}/kWh (all-in rate)
             """)
 
             # Show day/night breakdown for selected day
@@ -1287,8 +1287,8 @@ with tab1:
 
             # Week labels
             st.markdown(f"""
-            **Current Week:** {current_week['week_start']} to {current_week['week_start'] + pd.Timedelta(days=6)}
-            **Previous Week:** {previous_week['week_start']} to {previous_week['week_start'] + pd.Timedelta(days=6)}
+            **Current Week:** {current_week["week_start"]} to {current_week["week_start"] + pd.Timedelta(days=6)}
+            **Previous Week:** {previous_week["week_start"]} to {previous_week["week_start"] + pd.Timedelta(days=6)}
             """)
 
             # Side-by-side bar chart comparison
@@ -1369,7 +1369,7 @@ with tab1:
             # Check if current week peak exceeds warning threshold
             if current_week["Total kW_max"] >= (MIC * demand_warning_pct / 100):
                 insights.append(
-                    f"⚠️ Peak demand reached **{(current_week['Total kW_max']/MIC*100):.1f}%** of MIC - demand penalty risk"
+                    f"⚠️ Peak demand reached **{(current_week['Total kW_max'] / MIC * 100):.1f}%** of MIC - demand penalty risk"
                 )
 
             if insights:
@@ -1795,7 +1795,7 @@ with tab1:
                             col1.metric(
                                 "Predicted Peak (7d)",
                                 f"{predicted_peak:.1f} kW",
-                                delta=f"{((predicted_peak/MIC)*100):.1f}% of MIC",
+                                delta=f"{((predicted_peak / MIC) * 100):.1f}% of MIC",
                             )
                             col2.metric(
                                 "Avg Load (7d)",
@@ -2270,7 +2270,7 @@ with tab2:
         if night_usage > overall_avg * 0.5:
             insights.append(
                 f"⚠️ Significant night-time usage detected ({night_usage:.1f} kW average from 00:00-06:00). "
-                f"This is {(night_usage/overall_avg*100):.1f}% of your average load."
+                f"This is {(night_usage / overall_avg * 100):.1f}% of your average load."
             )
 
         # Check for consistent load
@@ -2539,10 +2539,12 @@ with tab3:
                         y=["Efficiency Score"] * len(month_data),
                         z=month_data["efficiency_score"],
                         text=month_data.apply(
-                            lambda row: f"Day {row['day_of_month']}<br>"
-                            f"{row['kWh_display']:.1f} kWh<br>"
-                            f"Score: {row['efficiency_score']:.1f}%<br>"
-                            f"PF: {row['Average PF']:.3f}",
+                            lambda row: (
+                                f"Day {row['day_of_month']}<br>"
+                                f"{row['kWh_display']:.1f} kWh<br>"
+                                f"Score: {row['efficiency_score']:.1f}%<br>"
+                                f"PF: {row['Average PF']:.3f}"
+                            ),
                             axis=1,
                         ),
                         hovertemplate="%{text}<extra></extra>",
@@ -2699,14 +2701,14 @@ with tab3:
 
                 st.code(
                     f"""
-Day {int(sample_day['day_of_month'])} ({sample_day['date']}):
+Day {int(sample_day["day_of_month"])} ({sample_day["date"]}):
   • Average Power Factor = {pf:.4f}
   • Average kW = {kw:.2f}
   • Average kVA = {kva:.2f}
   • kW/kVA Ratio = {kw:.2f} ÷ {kva:.2f} = {ratio:.4f}
 
 Efficiency Score = ({pf:.4f} × 60) + ({ratio:.4f} × 40)
-                = {pf*60:.2f} + {ratio*40:.2f}
+                = {pf * 60:.2f} + {ratio * 40:.2f}
                 = {score:.2f}%
                 """,
                     language="text",
@@ -3050,7 +3052,7 @@ with tab5:
     st.markdown(f"""
     **Current Tariff:** Industrial (LEU)
     **Contract End:** 31 Oct 2025
-    **Maximum Capacity:** {INDUSTRIAL_LEU_TARIFF['max_import_capacity_kva']} kVA
+    **Maximum Capacity:** {INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"]} kVA
     """)
 
     with st.expander("📋 View Full Tariff Rates"):
@@ -3089,7 +3091,7 @@ with tab5:
                 f"€{INDUSTRIAL_LEU_TARIFF['market_operator_charge']}/kWh",
                 f"€{INDUSTRIAL_LEU_TARIFF['pso_levy_monthly']:.2f}/month",
                 f"€{INDUSTRIAL_LEU_TARIFF['electricity_tax']}/kWh",
-                f"{INDUSTRIAL_LEU_TARIFF['vat_rate']*100:.0f}%",
+                f"{INDUSTRIAL_LEU_TARIFF['vat_rate'] * 100:.0f}%",
             ],
         }
 
