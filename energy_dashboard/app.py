@@ -4,11 +4,13 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
+from sklearn.ensemble import IsolationForest
 
 # Set dark theme for all Plotly charts
 pio.templates.default = "plotly_dark"
@@ -509,13 +511,6 @@ with st.sidebar.expander("📋 View Tariff Rates"):
     st.markdown("- **Night**: 23:00 - 08:00")
     st.markdown("- **Peak**: 08:00-11:00, 17:00-20:00 (verify)")
 
-# Logout at bottom of sidebar
-st.sidebar.markdown("---")
-user_label = st.session_state.get("user_email") or st.session_state.get("username") or ""
-st.sidebar.caption(f"Signed in as {user_label}")
-if st.sidebar.button("🚪 Logout", use_container_width=True):
-    logout()
-
 
 # ── Load data from DynamoDB (energy_v2) ──────────────────────────────────────
 @st.cache_data(ttl=3600)
@@ -634,8 +629,15 @@ if "Total kW" in df.columns:
     logger.info("Calculated Max Demand kW column")
 
 # ── Derive interval kWh from cumulative meter readings ───────────────────────
+METER_ROLLOVER = 1_000_000.0  # Rayleigh RIF-400 rolls over at ~999,999.9 kWh
 if "Total kWh (Imported)" in df.columns:
-    df["kWh"] = df["Total kWh (Imported)"].diff().clip(lower=0)
+    diff = df["Total kWh (Imported)"].diff()
+    # Handle rollover: if diff is negative, meter wrapped around
+    rollover_mask = diff < 0
+    if rollover_mask.any():
+        diff[rollover_mask] = diff[rollover_mask] + METER_ROLLOVER
+        logger.warning(f"Meter rollover detected at {rollover_mask.sum()} point(s)")
+    df["kWh"] = diff.clip(lower=0)
     df.loc[df.index[0], "kWh"] = 0.0
     logger.info("Computed interval kWh from meter readings")
 elif "Total kW" in df.columns:
@@ -656,7 +658,31 @@ st.session_state.demand_warning_pct = demand_warning_pct
 st.session_state.pf_target = pf_target
 logger.info("Data stored in session state for multi-page access")
 
-# ── Sidebar: Data Download ───────────────────────────────────────────────────
+# ── Sidebar: Meter Readings ──────────────────────────────────────────────────
+if "Total kWh (Imported)" in df.columns:
+    first_reading = df["Total kWh (Imported)"].iloc[0]
+    latest_reading = df["Total kWh (Imported)"].iloc[-1]
+    first_ts = df["timestamp"].iloc[0]
+    latest_ts = df["timestamp"].iloc[-1]
+    # Use summed interval kWh (handles rollover correctly)
+    usage = df["kWh"].sum()
+
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### 🔢 Meter kWh Usage")
+    st.sidebar.metric(
+        f"First ({first_ts.strftime('%d %b %H:%M')})",
+        f"{first_reading:,.1f} kWh",
+    )
+    st.sidebar.metric(
+        f"Latest ({latest_ts.strftime('%d %b %H:%M')})",
+        f"{latest_reading:,.1f} kWh",
+    )
+    st.sidebar.metric(
+        "Usage (period)",
+        f"{usage:,.1f} kWh",
+    )
+
+# ── Sidebar: Data Download ──────────────────────────────────────────────────
 st.sidebar.markdown("---")
 with st.sidebar.expander("📥 Download Data"):
     st.sidebar.caption(f"{len(raw):,} records | {start_date} to {end_date}")
@@ -2974,9 +3000,6 @@ Efficiency Score = ({pf:.4f} × 60) + ({ratio:.4f} × 40)
             """)
 
             try:
-                import numpy as np
-                from sklearn.ensemble import IsolationForest
-
                 # Prepare features for anomaly detection
                 df_anomaly = df.copy()
                 df_anomaly["hour"] = df_anomaly["timestamp"].dt.hour
