@@ -7,7 +7,11 @@ from pathlib import Path
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import plotly.io as pio
 import streamlit as st
+
+# Set dark theme for all Plotly charts
+pio.templates.default = "plotly_dark"
 
 # Add parent directory to path to import utils
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -426,23 +430,27 @@ with col2:
 st.sidebar.header("Data Selection")
 st.sidebar.info(f"Gateway ID: {GATEWAY_ID}")
 
-# Date range selection - defaults to current month (1st to today)
+# Date range selection
 today = datetime.now(UTC).date()
 first_of_current_month = today.replace(day=1)
 days_in_current_month = (today - first_of_current_month).days + 1
 
-end_date = st.sidebar.date_input(
-    "End Date",
-    value=today,
-)
+view_mode = st.sidebar.radio("Mode", ["Historical", "Live (24h)"], horizontal=True, key="view_mode")
 
-days_back = st.sidebar.slider("Days to load", min_value=1, max_value=31, value=days_in_current_month)
-start_date = end_date - timedelta(days=days_back - 1)  # -1 to include end_date
-
-st.sidebar.info(f"Date range: {start_date} to {end_date} ({days_back} days)")
+if view_mode == "Live (24h)":
+    end_date = today
+    start_date = today - timedelta(days=1)
+    days_back = 1
+    st.sidebar.info("Showing last 24 hours — auto-refreshes every 5 minutes")
+else:
+    end_date = st.sidebar.date_input("End Date", value=today)
+    days_back = st.sidebar.slider("Days to load", min_value=1, max_value=31, value=days_in_current_month)
+    start_date = end_date - timedelta(days=days_back - 1)
+    st.sidebar.info(f"Date range: {start_date} to {end_date} ({days_back} days)")
 
 # Add a load data button to force refresh
 load_data = st.sidebar.button("🔄 Refresh Data", width="stretch", type="primary")
+
 
 st.sidebar.markdown("---")
 st.sidebar.header("Configuration")
@@ -539,11 +547,21 @@ end_ts = int(datetime.combine(end_date, datetime.max.time()).replace(tzinfo=UTC)
 
 logger.info(f"Data range selected: {start_date} to {end_date} ({days_back} days)")
 
-# Clear cache if refresh button is clicked
+# Clear cache if refresh button is clicked or live mode auto-refresh
 if load_data:
     logger.info("User clicked refresh data button - clearing cache")
     load_energy_data.clear()
     st.sidebar.success("Cache cleared - reloading data...")
+
+if view_mode == "Live (24h)":
+    import time
+
+    if "last_live_refresh" not in st.session_state:
+        st.session_state.last_live_refresh = time.time()
+    elif time.time() - st.session_state.last_live_refresh > 300:
+        st.session_state.last_live_refresh = time.time()
+        load_energy_data.clear()
+        st.rerun()
 
 with st.spinner(f"Loading energy data from DynamoDB for {days_back} days..."):
     raw = load_energy_data(GATEWAY_ID, start_ts, end_ts)
@@ -638,10 +656,32 @@ st.session_state.demand_warning_pct = demand_warning_pct
 st.session_state.pf_target = pf_target
 logger.info("Data stored in session state for multi-page access")
 
-# ── KPI tiles ─────────────────────────────────────────────────────────────────
+# ── Sidebar: Data Download ───────────────────────────────────────────────────
+st.sidebar.markdown("---")
+with st.sidebar.expander("📥 Download Data"):
+    st.sidebar.caption(f"{len(raw):,} records | {start_date} to {end_date}")
+    st.download_button(
+        "Raw Data CSV",
+        data=raw.to_csv(index=False).encode("utf-8"),
+        file_name=f"energy_raw_{start_date}_{end_date}.csv",
+        mime="text/csv",
+        key="sidebar_download_raw",
+        use_container_width=True,
+    )
+    st.download_button(
+        "Pivoted Data CSV",
+        data=df.to_csv(index=False).encode("utf-8"),
+        file_name=f"energy_pivoted_{start_date}_{end_date}.csv",
+        mime="text/csv",
+        key="sidebar_download_pivoted",
+        use_container_width=True,
+    )
+
+# ── KPI tiles (sticky header) ────────────────────────────────────────────────
 peak_kw = df["Total kW"].max() if "Total kW" in df.columns else None
 peak_kva = df["Total kVA"].max() if "Total kVA" in df.columns else None
 avg_pf = df["Average PF"].mean() if "Average PF" in df.columns else None
+total_kwh = df["kWh"].sum() if "kWh" in df.columns else None
 mic_pct = (peak_kw / MIC) * 100 if peak_kw else None
 demand_risk = peak_kw >= (demand_warning_pct / 100 * MIC) if peak_kw else False
 pf_risk = avg_pf < pf_target if avg_pf else False
@@ -655,40 +695,142 @@ if demand_risk:
 if pf_risk:
     logger.warning(f"Power factor risk detected: {avg_pf:.3f} below target {pf_target}")
 
-c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric(
-    "Peak Demand (kW)",
-    f"{peak_kw:.1f}" if peak_kw else "N/A",
-    delta=f"{mic_pct:.1f}% of MIC" if mic_pct else None,
-    delta_color="inverse" if demand_risk else "normal",
+# Sticky KPI banner CSS
+st.markdown(
+    """<style>
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(div.sticky-kpi) {
+        position: sticky;
+        top: 0;
+        z-index: 999;
+        background: var(--background-color, #0e1117);
+        padding-bottom: 0.5rem;
+        border-bottom: 1px solid rgba(250, 250, 250, 0.1);
+    }
+    </style>""",
+    unsafe_allow_html=True,
 )
-c2.metric("Peak Apparent (kVA)", f"{peak_kva:.1f}" if peak_kva else "N/A")
-c3.metric(
-    "Avg Power Factor",
-    f"{avg_pf:.3f}" if avg_pf else "N/A",
-    delta="Below target" if pf_risk else "On target",
-    delta_color="inverse" if pf_risk else "normal",
-)
-c4.metric("MIC", f"{MIC} kW")
-c5.metric("Warning threshold", f"{demand_warning_pct}% = {MIC * demand_warning_pct / 100:.0f} kW")
+
+with st.container(border=True):
+    st.markdown('<div class="sticky-kpi"></div>', unsafe_allow_html=True)
+    c1, c2, c3, c4 = st.columns(4)
+
+    # KPI 1: Total Energy with daily sparkline
+    c1.metric("Total Energy", f"{total_kwh:,.0f} kWh" if total_kwh else "N/A")
+    if "kWh" in df.columns:
+        daily_kwh_spark = df.set_index("timestamp")["kWh"].resample("D").sum()
+        if len(daily_kwh_spark) > 1:
+            spark1 = go.Figure(
+                go.Scatter(
+                    x=daily_kwh_spark.index,
+                    y=daily_kwh_spark.values,
+                    mode="lines",
+                    fill="tozeroy",
+                    line={"color": "#3B82F6", "width": 1.5},
+                    fillcolor="rgba(59,130,246,0.15)",
+                )
+            )
+            spark1.update_layout(
+                height=50, margin={"l": 0, "r": 0, "t": 0, "b": 0}, xaxis_visible=False, yaxis_visible=False
+            )
+            spark1.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+            c1.plotly_chart(spark1, use_container_width=True, key="spark_kwh")
+
+    # KPI 2: Peak Demand with kW sparkline
+    c2.metric(
+        "Peak Demand",
+        f"{peak_kw:.1f} kW" if peak_kw else "N/A",
+        delta=f"{mic_pct:.0f}% of MIC" if mic_pct else None,
+        delta_color="inverse" if demand_risk else "normal",
+    )
+    if "Total kW" in df.columns:
+        hourly_peak = df.set_index("timestamp")["Total kW"].resample("h").max()
+        if len(hourly_peak) > 1:
+            spark2 = go.Figure(
+                go.Scatter(
+                    x=hourly_peak.index,
+                    y=hourly_peak.values,
+                    mode="lines",
+                    line={"color": "#EF4444" if demand_risk else "#22c55e", "width": 1.5},
+                )
+            )
+            spark2.update_layout(
+                height=50, margin={"l": 0, "r": 0, "t": 0, "b": 0}, xaxis_visible=False, yaxis_visible=False
+            )
+            spark2.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+            c2.plotly_chart(spark2, use_container_width=True, key="spark_kw")
+
+    # KPI 3: Power Factor gauge
+    c3.metric(
+        "Avg Power Factor",
+        f"{avg_pf:.3f}" if avg_pf else "N/A",
+        delta="Below target" if pf_risk else "On target",
+        delta_color="inverse" if pf_risk else "normal",
+    )
+    if avg_pf:
+        gauge = go.Figure(
+            go.Indicator(
+                mode="gauge+number",
+                value=avg_pf,
+                number={"suffix": "", "font": {"size": 20, "color": "white"}},
+                gauge={
+                    "axis": {"range": [0.7, 1.0], "tickwidth": 1, "tickcolor": "gray"},
+                    "bar": {"color": "#3B82F6"},
+                    "steps": [
+                        {"range": [0.7, 0.8], "color": "#EF4444"},
+                        {"range": [0.8, 0.9], "color": "#F59E0B"},
+                        {"range": [0.9, 0.95], "color": "#22c55e"},
+                        {"range": [0.95, 1.0], "color": "#16a34a"},
+                    ],
+                    "threshold": {
+                        "line": {"color": "white", "width": 2},
+                        "thickness": 0.8,
+                        "value": pf_target,
+                    },
+                },
+            )
+        )
+        gauge.update_layout(
+            height=100,
+            margin={"l": 10, "r": 10, "t": 10, "b": 0},
+            template="plotly_dark",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+        )
+        c3.plotly_chart(gauge, use_container_width=True, key="pf_gauge")
+
+    # KPI 4: Peak Apparent
+    c4.metric("Peak Apparent", f"{peak_kva:.1f} kVA" if peak_kva else "N/A")
 
 if demand_risk:
     st.warning(f"⚠️ Peak demand {peak_kw:.1f} kW exceeds {demand_warning_pct}% of MIC. Demand penalty risk.")
 if pf_risk:
     st.warning(f"⚠️ Avg PF {avg_pf:.3f} is below target {pf_target}. Reactive charges may apply.")
 
-st.markdown("---")
+# Phase imbalance warning
+phase_currents = ["Current I1", "Current I2", "Current I3"]
+phase_data = raw[raw["name"].isin(phase_currents)]
+if not phase_data.empty:
+    phase_avgs = phase_data.groupby("name")["value"].mean()
+    if len(phase_avgs) == 3:
+        phase_mean = phase_avgs.mean()
+        if phase_mean > 0:
+            max_deviation = ((phase_avgs - phase_mean).abs() / phase_mean * 100).max()
+            if max_deviation > 10:
+                st.warning(
+                    f"⚠️ Phase imbalance detected: {max_deviation:.1f}% deviation "
+                    f"(I1={phase_avgs.get('Current I1', 0):.1f}A, "
+                    f"I2={phase_avgs.get('Current I2', 0):.1f}A, "
+                    f"I3={phase_avgs.get('Current I3', 0):.1f}A)"
+                )
 
 logger.info("Dashboard fully loaded and ready for user interaction")
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
+tab1, tab2, tab3, tab4 = st.tabs(
     [
         "📊 Energy Overview",
         "⚡ Load Patterns",
         "📈 Efficiency & Power Quality",
-        "💰 Cost Optimization",
-        "🔧 Settings & Data",
         "📋 Meter Reads",
     ]
 )
@@ -889,6 +1031,10 @@ with tab1:
             x_title = "Week Starting"
             y_label = "kWh per week"
 
+        # Estimate cost per interval using all-in energy rate
+        energy_rate = INDUSTRIAL_LEU_TARIFF["energy_rate"]
+        plot_df["cost"] = plot_df["kWh"] * energy_rate
+
         fig_interval = go.Figure()
         fig_interval.add_trace(
             go.Bar(
@@ -898,26 +1044,39 @@ with tab1:
                 marker_color="#3B82F6",
             )
         )
+        fig_interval.add_trace(
+            go.Scatter(
+                x=plot_df["timestamp"],
+                y=plot_df["cost"],
+                name="Est. Cost (€)",
+                mode="lines",
+                line={"color": "#F59E0B", "width": 2},
+                yaxis="y2",
+            )
+        )
         fig_interval.update_layout(
             xaxis={"title": x_title},
             yaxis={"title": f"Energy ({y_label})"},
+            yaxis2={"title": "Est. Cost (€)", "overlaying": "y", "side": "right", "showgrid": False},
             hovermode="x unified",
             bargap=0.1,
         )
         st.plotly_chart(fig_interval, use_container_width=True)
 
-        col1, col2, col3, col4 = st.columns(4)
-        total_kwh = df["kWh"].sum()
+        col1, col2, col3, col4, col5 = st.columns(5)
+        total_kwh_period = df["kWh"].sum()
         avg_kwh = plot_df["kWh"].mean()
         max_kwh = plot_df["kWh"].max()
+        est_cost = plot_df["cost"].sum()
         max_kwh_time = plot_df.loc[plot_df["kWh"].idxmax(), "timestamp"] if max_kwh > 0 else None
-        col1.metric("Total Energy", f"{total_kwh:,.1f} kWh")
-        col2.metric(f"Avg per {resolution}", f"{avg_kwh:.2f} kWh")
-        col3.metric(f"Peak {resolution}", f"{max_kwh:.2f} kWh")
+        col1.metric("Total Energy", f"{total_kwh_period:,.1f} kWh")
+        col2.metric("Est. Cost", f"€{est_cost:,.2f}")
+        col3.metric(f"Avg per {resolution}", f"{avg_kwh:.2f} kWh")
+        col4.metric(f"Peak {resolution}", f"{max_kwh:.2f} kWh")
         if resolution == "15-Minute":
-            col4.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d %H:%M") if max_kwh_time else "N/A")
+            col5.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d %H:%M") if max_kwh_time else "N/A")
         else:
-            col4.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d") if max_kwh_time else "N/A")
+            col5.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d") if max_kwh_time else "N/A")
     else:
         st.warning("No kWh meter data available (register 30096).")
 
@@ -1428,18 +1587,65 @@ with tab1:
 
     st.plotly_chart(fig_cumulative, use_container_width=True)
 
-    # Show total
-    total_kwh = df_cumulative["Cumulative kWh"].iloc[-1]
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.metric("Total Energy", f"{total_kwh:,.0f} kWh")
-    with col2:
-        days = (df["timestamp"].max() - df["timestamp"].min()).days
-        avg_daily = total_kwh / days if days > 0 else 0
-        st.metric("Avg Daily", f"{avg_daily:,.0f} kWh/day")
-    with col3:
-        avg_hourly = total_kwh / (days * 24) if days > 0 else 0
-        st.metric("Avg Hourly", f"{avg_hourly:,.1f} kWh/hr")
+    # Show totals with cost projection
+    total_kwh_cum = df_cumulative["Cumulative kWh"].iloc[-1]
+    days_elapsed = (df["timestamp"].max() - df["timestamp"].min()).days
+    avg_daily_kwh = total_kwh_cum / days_elapsed if days_elapsed > 0 else 0
+    est_total_cost = total_kwh_cum * INDUSTRIAL_LEU_TARIFF["energy_rate"]
+
+    # Project to month-end
+    import calendar
+
+    today_date = datetime.now(UTC).date()
+    days_in_month = calendar.monthrange(today_date.year, today_date.month)[1]
+    days_remaining = days_in_month - today_date.day
+    projected_kwh = total_kwh_cum + (avg_daily_kwh * days_remaining)
+    projected_cost = projected_kwh * INDUSTRIAL_LEU_TARIFF["energy_rate"]
+
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Total Energy", f"{total_kwh_cum:,.0f} kWh")
+    col2.metric("Est. Cost to Date", f"€{est_total_cost:,.2f}")
+    col3.metric("Avg Daily", f"{avg_daily_kwh:,.0f} kWh/day")
+    col4.metric(
+        "Projected Month-End",
+        f"€{projected_cost:,.2f}",
+        delta=f"{projected_kwh:,.0f} kWh",
+        delta_color="off",
+    )
+
+    # Heatmap calendar view
+    st.markdown("---")
+    st.markdown("### 🗓️ Daily Energy Heatmap")
+    if "kWh" in df.columns:
+        df_cal = df[["timestamp", "kWh"]].copy()
+        df_cal["date"] = df_cal["timestamp"].dt.date
+        daily_cal = df_cal.groupby("date", as_index=False)["kWh"].sum()
+        daily_cal["date"] = pd.to_datetime(daily_cal["date"])
+        daily_cal["weekday"] = daily_cal["date"].dt.weekday
+        daily_cal["week"] = daily_cal["date"].dt.isocalendar().week.astype(int)
+        daily_cal["day_label"] = daily_cal["date"].dt.strftime("%d")
+
+        day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+        fig_heat = go.Figure(
+            go.Heatmap(
+                x=daily_cal["week"],
+                y=daily_cal["weekday"],
+                z=daily_cal["kWh"],
+                text=daily_cal["day_label"],
+                texttemplate="%{text}",
+                colorscale=[[0, "#1e3a5f"], [0.5, "#3B82F6"], [1, "#EF4444"]],
+                colorbar={"title": "kWh"},
+                hovertemplate="Week %{x}<br>%{text}<br>%{z:.0f} kWh<extra></extra>",
+            )
+        )
+        fig_heat.update_layout(
+            yaxis={"tickvals": list(range(7)), "ticktext": day_names, "autorange": "reversed"},
+            xaxis={"title": "Week Number", "dtick": 1},
+            height=250,
+            margin={"l": 50, "r": 10, "t": 10, "b": 40},
+        )
+        st.plotly_chart(fig_heat, use_container_width=True)
 
     # Period Comparison (moved from tab7)
     st.markdown("---")
@@ -1942,6 +2148,27 @@ with tab1:
 
         else:
             st.info("Need at least 48 hours of data for load forecasting")
+
+    # Cost Optimization (collapsed by default)
+    st.markdown("---")
+    with st.expander("💰 Cost Optimization"):
+        if "Average PF" in df.columns:
+            current_pf = df["Average PF"].mean()
+            co1, co2, co3 = st.columns(3)
+            co1.metric("Current Avg PF", f"{current_pf:.3f}")
+            co2.metric("Target PF", f"{pf_target:.2f}")
+            if current_pf < pf_target:
+                pf_gap = pf_target - current_pf
+                co3.metric("Gap", f"{pf_gap:.3f}", delta="Needs improvement", delta_color="inverse")
+            else:
+                co3.metric("Status", "On Target", delta="Good", delta_color="normal")
+
+        st.markdown(f"""
+        **Quick Savings Tips:**
+        - **Power Factor Correction** — Install capacitor banks (target PF ≥ 0.95, payback 1-3 years)
+        - **Load Shifting** — Move non-critical loads to night hours (23:00-08:00), save €{(INDUSTRIAL_LEU_TARIFF["duos_day_rate"] - INDUSTRIAL_LEU_TARIFF["duos_night_rate"]) * 1000:.2f}/month per 1,000 kWh shifted
+        - **Demand Management** — Stay below {demand_warning_pct}% of MIC ({MIC * demand_warning_pct / 100:.0f} kW), stagger equipment startups
+        """)
 
 # ── Tab 2: Load Patterns ──────────────────────────────────────────────────────
 with tab2:
@@ -2950,231 +3177,8 @@ Efficiency Score = ({pf:.4f} × 60) + ({ratio:.4f} × 40)
             st.info("Need at least 24 hours of data for anomaly detection")
 
 # ── Tab 4: Cost Optimization ──────────────────────────────────────────────────
+# ── Tab 4: Meter Reads ───────────────────────────────────────────────────────
 with tab4:
-    st.subheader("💰 Cost Optimization")
-
-    st.markdown("""
-    Optimize your energy costs through power factor correction and load management.
-
-    ### Understanding Your Energy Costs
-
-    Your energy bill consists of three main components:
-
-    1. **Energy Charges** (€/kWh) - Pay for the actual electricity you consume
-    2. **Capacity Charges** (€/kVA) - Pay for your maximum contracted capacity (MIC)
-    3. **Network Charges** (DUoS/TUoS) - Pay for distribution and transmission infrastructure
-
-    ### Power Factor Impact
-
-    Low power factor increases your costs in two ways:
-    - Higher capacity charges (charged on kVA, not kW)
-    - Potential penalty charges if PF falls below 0.90
-
-    A power factor of 0.85 means you're paying for **18% more capacity** than you actually use!
-
-    """)
-
-    # Show current power factor status
-    if "Average PF" in df.columns:
-        current_pf = df["Average PF"].mean()
-        col1, col2, col3 = st.columns(3)
-
-        col1.metric("Current Avg Power Factor", f"{current_pf:.3f}")
-        col2.metric("Target Power Factor", f"{pf_target:.2f}")
-
-        if current_pf < pf_target:
-            pf_gap = pf_target - current_pf
-            col3.metric("Gap to Target", f"{pf_gap:.3f}", delta="Needs improvement", delta_color="inverse")
-            st.warning(
-                f"⚠️ Your average power factor ({current_pf:.3f}) is below the target ({pf_target}). Consider power factor correction."
-            )
-        else:
-            col3.metric("Status", "✅ On Target", delta="Good", delta_color="normal")
-            st.success("✅ Your power factor meets the target. Continue monitoring to maintain performance.")
-
-    # Power Triangle visualization link
-    st.markdown("---")
-    st.markdown("### 🔺 Understanding Power Triangle")
-
-    st.info("""
-    The Power Triangle shows the relationship between:
-    - **kW** (Real Power) - Does actual work
-    - **kVAr** (Reactive Power) - Required for magnetic fields
-    - **kVA** (Apparent Power) - Total power from the grid
-
-    Visit the **Power Triangle page** for an interactive visualization and detailed explanation.
-    """)
-
-    # Note about future calculator
-    st.markdown("---")
-    st.markdown("### 🛠️ Cost Optimization Tools")
-
-    st.info("""
-    **Coming Soon:**
-    - Power Factor Correction Calculator - Calculate ROI for capacitor banks
-    - Load Shifting Optimizer - Identify opportunities to shift load to off-peak hours
-    - Demand Charge Predictor - Forecast monthly demand charges based on usage patterns
-
-    For now, review the **Efficiency & Power Quality** tab for current performance metrics.
-    """)
-
-    # Quick tips
-    with st.expander("💡 Quick Cost Saving Tips"):
-        st.markdown("""
-        ### Immediate Actions
-
-        1. **Power Factor Correction**
-           - Install capacitor banks to reduce reactive power
-           - Target: PF ≥ 0.95 for optimal savings
-           - Typical payback: 1-3 years
-
-        2. **Load Shifting**
-           - Move non-critical loads to off-peak hours (23:00-08:00)
-           - Savings: Up to €0.01/kWh on network charges
-           - Examples: Battery charging, heating systems, scheduled maintenance
-
-        3. **Demand Management**
-           - Monitor peak usage to stay below {demand_warning_pct}% of MIC ({MIC * demand_warning_pct / 100:.0f} kW)
-           - Stagger startup of large equipment
-           - Use demand limiting controllers for non-critical loads
-
-        4. **Energy Efficiency**
-           - Replace inefficient motors with high-efficiency models
-           - Optimize HVAC schedules
-           - Regular maintenance of refrigeration equipment
-           - LED lighting upgrades
-
-        ### Cost Breakdown
-
-        Based on your Industrial (LEU) tariff:
-        - Energy: €{INDUSTRIAL_LEU_TARIFF['energy_rate']:.6f}/kWh
-        - Network (Day): €{INDUSTRIAL_LEU_TARIFF['duos_day_rate']:.5f}/kWh
-        - Network (Night): €{INDUSTRIAL_LEU_TARIFF['duos_night_rate']:.5f}/kWh
-        - Night rate saves: €{(INDUSTRIAL_LEU_TARIFF['duos_day_rate'] - INDUSTRIAL_LEU_TARIFF['duos_night_rate']):.5f}/kWh
-
-        **Shifting 1,000 kWh/month from day to night saves €{(INDUSTRIAL_LEU_TARIFF['duos_day_rate'] - INDUSTRIAL_LEU_TARIFF['duos_night_rate']) * 1000:.2f}/month**
-        on network charges alone!
-        """)
-
-# ── Tab 5: Settings & Data ────────────────────────────────────────────────────
-with tab5:
-    st.subheader("🔧 Settings & Data")
-
-    # Tariff Configuration
-    st.markdown("### ⚙️ Tariff Configuration")
-
-    st.markdown(f"""
-    **Current Tariff:** Industrial (LEU)
-    **Contract End:** 31 Oct 2025
-    **Maximum Capacity:** {INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"]} kVA
-    """)
-
-    with st.expander("📋 View Full Tariff Rates"):
-        st.markdown("#### Industrial (LEU) Tariff Details")
-
-        tariff_data = {
-            "Charge Type": [
-                "Energy Rate",
-                "DUoS Standing Charge",
-                "DUoS Capacity Charge",
-                "DUoS Peak Rate",
-                "DUoS Day Rate (Off-Peak)",
-                "DUoS Night Rate",
-                "Demand Network Capacity",
-                "TUoS Day Rate",
-                "TUoS Night Rate",
-                "Supplier Capacity Charge",
-                "Imperfections Charge",
-                "Market Operator Charge",
-                "PSO Levy",
-                "Electricity Tax",
-                "VAT",
-            ],
-            "Rate": [
-                f"€{INDUSTRIAL_LEU_TARIFF['energy_rate']}/kWh",
-                f"€{INDUSTRIAL_LEU_TARIFF['duos_standing_charge_monthly']:.2f}/month",
-                f"€{INDUSTRIAL_LEU_TARIFF['duos_capacity_charge_per_kva']}/kVA",
-                f"€{INDUSTRIAL_LEU_TARIFF.get('duos_peak_rate', 0.01513)}/kWh",
-                f"€{INDUSTRIAL_LEU_TARIFF['duos_day_rate']}/kWh",
-                f"€{INDUSTRIAL_LEU_TARIFF['duos_night_rate']}/kWh",
-                f"€{INDUSTRIAL_LEU_TARIFF['demand_network_capacity_per_mwh']}/MWh",
-                f"€{INDUSTRIAL_LEU_TARIFF['tuos_day_rate_per_mwh']}/MWh",
-                f"€{INDUSTRIAL_LEU_TARIFF['tuos_night_rate_per_mwh']}/MWh",
-                f"€{INDUSTRIAL_LEU_TARIFF['supplier_capacity_charge_monthly']:.2f}/month",
-                f"€{INDUSTRIAL_LEU_TARIFF['imperfections_charge']}/kWh",
-                f"€{INDUSTRIAL_LEU_TARIFF['market_operator_charge']}/kWh",
-                f"€{INDUSTRIAL_LEU_TARIFF['pso_levy_monthly']:.2f}/month",
-                f"€{INDUSTRIAL_LEU_TARIFF['electricity_tax']}/kWh",
-                f"{INDUSTRIAL_LEU_TARIFF['vat_rate'] * 100:.0f}%",
-            ],
-        }
-
-        tariff_df = pd.DataFrame(tariff_data)
-        st.dataframe(tariff_df, width="stretch", hide_index=True)
-
-        st.markdown("**Time Periods:**")
-        st.markdown("- **Day**: 08:00 - 23:00")
-        st.markdown("- **Night**: 23:00 - 08:00")
-        st.markdown("- **Peak**: 08:00-11:00, 17:00-20:00 (verify with supplier)")
-
-    # Data Download Section
-    st.markdown("---")
-    st.markdown("### 📥 Download Data")
-
-    st.info(f"Current dataset: {len(raw)} records | Date range: {start_date} to {end_date}")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.markdown("#### Raw Data")
-        st.caption("Original unpivoted data from DynamoDB")
-
-        if st.button("Preview Raw Data", key="preview_raw"):
-            st.dataframe(raw.head(100), width="stretch", hide_index=True)
-
-        csv_raw = raw.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="📥 Download Raw Data CSV",
-            data=csv_raw,
-            file_name=f"energy_raw_{start_date}_{end_date}.csv",
-            mime="text/csv",
-            key="download_raw",
-        )
-
-    with col2:
-        st.markdown("#### Pivoted Data")
-        st.caption("Wide format with kW, kVA, kVAr, PF columns")
-
-        if st.button("Preview Pivoted Data", key="preview_pivoted"):
-            st.dataframe(df.head(100), width="stretch", hide_index=True)
-
-        csv_pivoted = df.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="📥 Download Pivoted Data CSV",
-            data=csv_pivoted,
-            file_name=f"energy_pivoted_{start_date}_{end_date}.csv",
-            mime="text/csv",
-            key="download_pivoted",
-        )
-
-    # Data Info
-    st.markdown("---")
-    st.markdown("### ℹ️ Data Information")
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Total Records", f"{len(raw):,}")
-    col2.metric("Date Range", f"{(end_date - start_date).days + 1} days")
-    col3.metric("Metrics Tracked", f"{len([c for c in df.columns if c != 'timestamp'])}")
-
-    # Show column info
-    with st.expander("📊 Dataset Schema"):
-        st.markdown("**Pivoted Data Columns:**")
-        for col in df.columns:
-            st.markdown(f"- `{col}`")
-
-# ── Tab 6: Meter Reads ───────────────────────────────────────────────────────
-with tab6:
     st.header("📋 Meter Reads - Bill Reconciliation")
     st.markdown("Daily consumption breakdown matching your Energia bill format")
 
