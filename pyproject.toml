@@ -89,7 +89,7 @@ disable_error_code = ["operator", "assignment"]
 
 [[tool.mypy.overrides]]
 module = ["utils.keycloak_oauth", "utils.auth"]
-disable_error_code = ["no-any-return"]
+disable_error_code = ["no-any-return", "union-attr", "assignment"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

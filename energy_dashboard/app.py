@@ -1,9 +1,9 @@
 import logging
+import secrets
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import extra_streamlit_components as stx
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -33,8 +33,16 @@ GATEWAY_ID = "4c0b9d19-8e12-589b-938a-f8c11a3aaab6"  # Fixed gateway ID
 
 st.set_page_config(page_title="Energy Dashboard", layout="wide")
 
-# Initialize cookie manager
-cookie_manager = stx.CookieManager()
+
+# ── Server-side session store (survives page refresh) ────────────────────────
+@st.cache_resource
+def _get_session_store():
+    """Global session store keyed by session token. Persists across reruns."""
+    return {}
+
+
+SESSION_STORE = _get_session_store()
+SESSION_TTL = 3600  # 1 hour
 
 
 # ── Authentication ────────────────────────────────────────────────────────────
@@ -65,13 +73,12 @@ def handle_oauth_callback():
     # This prevents Streamlit from processing the callback multiple times in parallel
     if st.session_state.get("authenticated", False):
         logger.info("Already authenticated, skipping callback processing")
-        # Clear query parameters to clean up URL
-        try:
-            query_params = st.query_params
-            if "code" in query_params:
-                st.query_params.clear()
-        except AttributeError:
-            pass
+        # Remove OAuth params but keep sid
+        if "code" in st.query_params:
+            sid = st.query_params.get("sid")
+            st.query_params.clear()
+            if sid:
+                st.query_params["sid"] = sid
         return
 
     # Get query parameters
@@ -189,10 +196,9 @@ def handle_oauth_callback():
             st.session_state.user_given_name = user_info.get("given_name")  # First name
             st.session_state.user_family_name = user_info.get("family_name")  # Last name
 
-            # Set cookie with user session data (expires in 60 minutes)
-            import json
-
-            session_data = {
+            # Save session server-side so it survives page refresh
+            session_token = secrets.token_urlsafe(32)
+            SESSION_STORE[session_token] = {
                 "timestamp": datetime.now(UTC).timestamp(),
                 "email": st.session_state.user_email,
                 "username": st.session_state.username,
@@ -200,25 +206,13 @@ def handle_oauth_callback():
                 "given_name": st.session_state.get("user_given_name"),
                 "family_name": st.session_state.get("user_family_name"),
             }
-            cookie_manager.set(
-                "energy_auth",
-                json.dumps(session_data),
-                expires_at=datetime.now(UTC) + timedelta(minutes=60),
-            )
 
-            # Clear OAuth temporary data from session state (no cookies used for OAuth)
-            if "oauth_url" in st.session_state:
-                del st.session_state.oauth_url
-            if "oauth_state_value" in st.session_state:
-                del st.session_state.oauth_state_value
-            if "oauth_code_verifier" in st.session_state:
-                del st.session_state.oauth_code_verifier
+            # Clear OAuth temporary data from session state
+            for key in ["oauth_url", "oauth_state_value", "oauth_code_verifier"]:
+                st.session_state.pop(key, None)
 
-            # Clear query parameters immediately to prevent reuse
-            try:
-                st.query_params.clear()
-            except AttributeError:
-                st.experimental_set_query_params()
+            # Set session token in query params (survives refresh)
+            st.query_params["sid"] = session_token
 
             logger.info(f"User authenticated via OAuth: {st.session_state.user_email}")
             st.success("✅ Authentication successful!")
@@ -251,59 +245,27 @@ def handle_oauth_callback():
 
 
 def check_authentication():
-    """Check if user is authenticated via session state or cookie."""
-    # First check session state
+    """Check if user is authenticated via session state or server-side session store."""
     if "authenticated" not in st.session_state:
         st.session_state.authenticated = False
 
-    # If not authenticated in session, check cookie
     if not st.session_state.authenticated:
-        # Get all cookies (this is async, need to check if ready)
-        auth_cookie = cookie_manager.get("energy_auth")
-
-        if auth_cookie:
-            # Check if cookie has valid timestamp and hasn't expired
-            try:
-                import json
-
-                # Try to parse as JSON (new format with user data)
-                try:
-                    session_data = json.loads(auth_cookie)
-                    login_time = session_data.get("timestamp")
-                    if not login_time:
-                        raise ValueError("No timestamp in session data")
-                except (json.JSONDecodeError, TypeError):
-                    # Old format (just timestamp string)
-                    login_time = float(auth_cookie)
-                    session_data = None
-
-                current_time = datetime.now(UTC).timestamp()
-
-                # Check if less than 60 minutes (3600 seconds) have passed
-                if (current_time - login_time) < 3600:
-                    st.session_state.authenticated = True
-
-                    # Restore user data from cookie if available
-                    if session_data:
-                        st.session_state.user_email = session_data.get("email")
-                        st.session_state.username = session_data.get("username")
-                        st.session_state.user_full_name = session_data.get("full_name")
-                        st.session_state.user_given_name = session_data.get("given_name")
-                        st.session_state.user_family_name = session_data.get("family_name")
-                        logger.info(f"Session restored from cookie for user: {session_data.get('email', 'unknown')}")
-                    else:
-                        logger.info("User authenticated via cookie (session restored, no user data)")
-                else:
-                    # Cookie expired, remove it
-                    try:
-                        cookie_manager.delete("energy_auth")
-                        logger.info("Authentication cookie expired and removed")
-                    except Exception as e:
-                        logger.warning(f"Failed to delete expired cookie (ignoring): {e}")
-            except (ValueError, TypeError) as e:
-                # Invalid cookie format, ignore
-                logger.warning(f"Invalid authentication cookie format: {e}")
-                pass
+        sid = st.query_params.get("sid")
+        if sid and sid in SESSION_STORE:
+            session_data = SESSION_STORE[sid]
+            elapsed = datetime.now(UTC).timestamp() - session_data.get("timestamp", 0)
+            if elapsed < SESSION_TTL:
+                st.session_state.authenticated = True
+                st.session_state.user_email = session_data.get("email")
+                st.session_state.username = session_data.get("username")
+                st.session_state.user_full_name = session_data.get("full_name")
+                st.session_state.user_given_name = session_data.get("given_name")
+                st.session_state.user_family_name = session_data.get("family_name")
+                logger.info(f"Session restored for: {session_data.get('email', 'unknown')}")
+            else:
+                del SESSION_STORE[sid]
+                st.query_params.clear()
+                logger.info("Session expired, removed")
 
     return st.session_state.authenticated
 
@@ -392,12 +354,11 @@ def logout():
         if key in st.session_state:
             del st.session_state[key]
 
-    # Clear the authentication cookie
-    try:
-        if cookie_manager.get("energy_auth"):
-            cookie_manager.delete("energy_auth")
-    except Exception as e:
-        logger.warning(f"Failed to delete auth cookie (ignoring): {e}")
+    # Remove server-side session
+    sid = st.query_params.get("sid")
+    if sid and sid in SESSION_STORE:
+        del SESSION_STORE[sid]
+    st.query_params.clear()
 
     logger.info(f"Local session cleared for user: {username}")
 
