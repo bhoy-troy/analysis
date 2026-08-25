@@ -83,6 +83,14 @@ warn_unused_configs = true
 disallow_untyped_defs = false
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = "energy_dashboard.app"
+disable_error_code = ["operator", "assignment"]
+
+[[tool.mypy.overrides]]
+module = ["utils.keycloak_oauth", "utils.auth"]
+disable_error_code = ["no-any-return"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

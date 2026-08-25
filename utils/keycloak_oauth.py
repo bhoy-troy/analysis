@@ -41,7 +41,7 @@ class KeycloakOAuth:
             client_secret: Client secret for confidential clients (default: from env KEYCLOAK_CLIENT_SECRET)
             redirect_uri: Redirect URI after login (default: from env KEYCLOAK_REDIRECT_URI)
         """
-        self.server_url = (server_url or os.getenv("KEYCLOAK_SERVER_URL", "")).rstrip("/")
+        self.server_url = (server_url or os.getenv("KEYCLOAK_SERVER_URL")).rstrip("/")
         self.realm = realm or os.getenv("KEYCLOAK_REALM", "creim")
         self.client_id = client_id or os.getenv("KEYCLOAK_CLIENT_ID")
         self.client_secret = client_secret or os.getenv("KEYCLOAK_CLIENT_SECRET")
@@ -149,7 +149,7 @@ class KeycloakOAuth:
 
         return auth_url, encoded_state, code_verifier
 
-    def exchange_code_for_token(self, code: str, code_verifier: str) -> dict[str, str]:
+    def exchange_code_for_token(self, code: str, code_verifier: str) -> dict:
         """
         Exchange authorization code for access token.
 
@@ -205,7 +205,7 @@ class KeycloakOAuth:
             logger.error(f"Token exchange error: {str(e)}")
             raise Exception(f"Token exchange failed: {str(e)}") from e
 
-    def refresh_access_token(self, refresh_token: str) -> dict[str, str]:
+    def refresh_access_token(self, refresh_token: str) -> dict:
         """
         Refresh the access token using refresh token.
 
@@ -307,8 +307,8 @@ class KeycloakOAuth:
                     data=data,
                     timeout=10,
                 )
-            except Exception:
-                pass  # Ignore revocation errors
+            except Exception:  # nosec B110 - best-effort revocation during logout
+                pass
 
         # Build logout URL
         params = {}

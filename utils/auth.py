@@ -57,7 +57,7 @@ class KeycloakAuthenticator:
         self.refresh_token = None
         self.token_info = None
 
-    def authenticate_password(self, username: str, password: str) -> dict[str, str]:
+    def authenticate_password(self, username: str, password: str) -> dict:
         """
         Authenticate using username and password (Resource Owner Password Credentials).
 
@@ -101,7 +101,7 @@ class KeycloakAuthenticator:
         except Exception as e:
             raise Exception(f"Authentication failed: {str(e)}") from e
 
-    def authenticate_client_credentials(self) -> dict[str, str]:
+    def authenticate_client_credentials(self) -> dict:
         """
         Authenticate using client credentials (service account).
 
@@ -145,7 +145,7 @@ class KeycloakAuthenticator:
         except Exception as e:
             raise Exception(f"Client credentials authentication failed: {str(e)}") from e
 
-    def refresh_token_if_needed(self) -> dict[str, str]:
+    def refresh_token_if_needed(self) -> dict:
         """
         Refresh the access token using the refresh token.
 
@@ -245,7 +245,7 @@ class KeycloakAuthenticator:
         except Exception:
             return False
 
-    def get_authorization_header(self) -> dict[str, str]:
+    def get_authorization_header(self) -> dict:
         """
         Get HTTP Authorization header for API requests.
 
