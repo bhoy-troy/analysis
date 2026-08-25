@@ -297,7 +297,20 @@ def login_page():
             logger.info(f"Generated Keycloak login URL: {auth_url[:50]}...")
             logger.info("OAuth state encoded in URL (no cookies required)")
 
-        # Use st.link_button which handles Streamlit Cloud iframe navigation
+        # Green login button
+        st.markdown(
+            """<style>
+            a[data-testid="stLinkButton"] {
+                background-color: #22c55e !important;
+                color: white !important;
+                border-radius: 0.5rem;
+            }
+            a[data-testid="stLinkButton"]:hover {
+                background-color: #16a34a !important;
+            }
+            </style>""",
+            unsafe_allow_html=True,
+        )
         st.link_button("🔐 Sign In", st.session_state.oauth_url, use_container_width=True)
 
         st.markdown("---")
@@ -314,26 +327,23 @@ def logout():
     username = st.session_state.get("username", "unknown")
     logger.info(f"Logout initiated for user: {username}")
 
-    # Revoke tokens in background (best effort, don't wait for response)
+    # End Keycloak SSO session server-side (no browser redirect needed)
     try:
+        import requests
+
         oauth_client = st.session_state.oauth_client
         refresh_token = st.session_state.get("refresh_token")
         if refresh_token:
-            import requests
-
             data = {
                 "client_id": oauth_client.client_id,
                 "refresh_token": refresh_token,
             }
-            # Fire and forget - don't wait for response
-            requests.post(
-                f"{oauth_client.server_url}/realms/{oauth_client.realm}/protocol/openid-connect/revoke",
-                data=data,
-                timeout=2,
-            )
-            logger.info("Token revocation request sent")
+            if oauth_client.client_secret:
+                data["client_secret"] = oauth_client.client_secret
+            requests.post(oauth_client.logout_endpoint, data=data, timeout=5)
+            logger.info("Keycloak SSO session ended server-side")
     except Exception as e:
-        logger.warning(f"Token revocation failed (ignoring): {e}")
+        logger.warning(f"Keycloak logout failed (ignoring): {e}")
 
     # Clear session state
     st.session_state.authenticated = False
@@ -351,8 +361,7 @@ def logout():
         "oauth_code_verifier",
         "processed_code",
     ]:
-        if key in st.session_state:
-            del st.session_state[key]
+        st.session_state.pop(key, None)
 
     # Remove server-side session
     sid = st.query_params.get("sid")
@@ -362,7 +371,6 @@ def logout():
 
     logger.info(f"Local session cleared for user: {username}")
 
-    # Immediate redirect back to login page (no Keycloak prompt)
     st.rerun()
 
 
@@ -493,7 +501,12 @@ with st.sidebar.expander("📋 View Tariff Rates"):
     st.markdown("- **Night**: 23:00 - 08:00")
     st.markdown("- **Peak**: 08:00-11:00, 17:00-20:00 (verify)")
 
-# User info moved to hamburger menu in header
+# Logout at bottom of sidebar
+st.sidebar.markdown("---")
+user_label = st.session_state.get("user_email") or st.session_state.get("username") or ""
+st.sidebar.caption(f"Signed in as {user_label}")
+if st.sidebar.button("🚪 Logout", use_container_width=True):
+    logout()
 
 
 # ── Load data from DynamoDB (energy_v2) ──────────────────────────────────────
