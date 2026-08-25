@@ -1414,8 +1414,25 @@ with tab1:
     df_cumulative = df.copy()
     df_cumulative["Cumulative kWh"] = df_cumulative["kWh"].cumsum()
 
+    # Daily consumption for overlay
+    df_cumulative["date"] = df_cumulative["timestamp"].dt.date
+    daily_kwh = df_cumulative.groupby("date", as_index=False)["kWh"].sum()
+    daily_kwh["timestamp"] = pd.to_datetime(daily_kwh["date"])
+
     fig_cumulative = go.Figure()
 
+    # Daily consumption as bars on secondary y-axis
+    fig_cumulative.add_trace(
+        go.Bar(
+            x=daily_kwh["timestamp"],
+            y=daily_kwh["kWh"],
+            name="Daily kWh",
+            marker_color="rgba(34, 197, 94, 0.4)",
+            yaxis="y2",
+        )
+    )
+
+    # Cumulative line on primary y-axis
     fig_cumulative.add_trace(
         go.Scatter(
             x=df_cumulative["timestamp"],
@@ -1429,8 +1446,10 @@ with tab1:
     fig_cumulative.update_layout(
         xaxis={"title": "Date"},
         yaxis={"title": "Cumulative Energy (kWh)"},
+        yaxis2={"title": "Daily Energy (kWh)", "overlaying": "y", "side": "right", "showgrid": False},
         height=350,
         hovermode="x unified",
+        bargap=0.1,
     )
 
     st.plotly_chart(fig_cumulative, use_container_width=True)
