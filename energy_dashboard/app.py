@@ -1002,7 +1002,7 @@ with tab1:
             )
 
     fig.update_layout(
-        xaxis={"title": "Timestamp"},
+        xaxis={"title": "Timestamp", "range": [df["timestamp"].iloc[0], df["timestamp"].iloc[-1]]},
         yaxis={"title": "Power (kW / kVA / kVAr)"},
         yaxis2={"title": "Energy (kWh)", "overlaying": "y", "side": "right", "showgrid": False},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
@@ -1656,7 +1656,7 @@ with tab1:
     )
 
     fig_cumulative.update_layout(
-        xaxis={"title": "Date"},
+        xaxis={"title": "Date", "range": [df["timestamp"].iloc[0], df["timestamp"].iloc[-1]]},
         yaxis={"title": "Cumulative Energy (kWh)"},
         yaxis2={"title": "Daily Energy (kWh)", "overlaying": "y", "side": "right", "showgrid": False},
         height=350,
