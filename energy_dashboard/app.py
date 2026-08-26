@@ -434,8 +434,7 @@ st.sidebar.info(f"Gateway ID: {GATEWAY_ID}")
 
 # Date range selection
 today = datetime.now(UTC).date()
-first_of_current_month = today.replace(day=1)
-days_in_current_month = (today - first_of_current_month).days + 1
+start_of_week = today - timedelta(days=today.weekday())  # Monday
 
 view_mode = st.sidebar.radio("Mode", ["Historical", "Live (24h)"], horizontal=True, key="view_mode")
 
@@ -445,9 +444,15 @@ if view_mode == "Live (24h)":
     days_back = 1
     st.sidebar.info("Showing last 24 hours — auto-refreshes every 5 minutes")
 else:
+    start_date = st.sidebar.date_input("Start Date", value=start_of_week)
     end_date = st.sidebar.date_input("End Date", value=today)
-    days_back = st.sidebar.slider("Days to load", min_value=1, max_value=31, value=days_in_current_month)
-    start_date = end_date - timedelta(days=days_back - 1)
+    if start_date > end_date:
+        st.sidebar.error("Start date must be before end date")
+        st.stop()
+    days_back = (end_date - start_date).days + 1
+    if days_back > 31:
+        st.sidebar.error("Maximum date range is 31 days")
+        st.stop()
     st.sidebar.info(f"Date range: {start_date} to {end_date} ({days_back} days)")
 
 # Add a load data button to force refresh
@@ -630,14 +635,27 @@ if "Total kW" in df.columns:
 
 # ── Derive interval kWh from cumulative meter readings ───────────────────────
 METER_ROLLOVER = 1_000_000.0  # Rayleigh RIF-400 rolls over at ~999,999.9 kWh
+MAX_INTERVAL_KWH = 500.0  # Max plausible kWh between readings (~5 min intervals)
 if "Total kWh (Imported)" in df.columns:
     diff = df["Total kWh (Imported)"].diff()
-    # Handle rollover: if diff is negative, meter wrapped around
+    # Handle rollover: only treat as rollover if reading was near max before dropping near zero
     rollover_mask = diff < 0
     if rollover_mask.any():
-        diff[rollover_mask] = diff[rollover_mask] + METER_ROLLOVER
-        logger.warning(f"Meter rollover detected at {rollover_mask.sum()} point(s)")
-    df["kWh"] = diff.clip(lower=0)
+        prev_vals = df["Total kWh (Imported)"].shift(1)
+        curr_vals = df["Total kWh (Imported)"]
+        # True rollover: previous reading > 900k and current < 100k
+        true_rollover = rollover_mask & (prev_vals > 900_000) & (curr_vals < 100_000)
+        # Meter reset/config change: large drop that isn't a real rollover
+        meter_reset = rollover_mask & ~true_rollover
+        if true_rollover.any():
+            diff[true_rollover] = diff[true_rollover] + METER_ROLLOVER
+            logger.warning(f"Meter rollover detected at {true_rollover.sum()} point(s)")
+        if meter_reset.any():
+            diff[meter_reset] = 0.0
+            logger.warning(f"Meter reset/config change detected at {meter_reset.sum()} point(s) — zeroed out")
+    # Cap unreasonably large diffs (e.g. after gap in data)
+    diff = diff.clip(lower=0, upper=MAX_INTERVAL_KWH)
+    df["kWh"] = diff
     df.loc[df.index[0], "kWh"] = 0.0
     logger.info("Computed interval kWh from meter readings")
 elif "Total kW" in df.columns:
@@ -666,9 +684,17 @@ if "Total kWh (Imported)" in df.columns:
     latest_ts = df["timestamp"].iloc[-1]
     # Use summed interval kWh (handles rollover correctly)
     usage = df["kWh"].sum()
+    # Detect meter reset: latest reading lower than first by a significant amount
+    meter_reset_detected = latest_reading < first_reading - 1000
 
     st.sidebar.markdown("---")
     st.sidebar.markdown("### 🔢 Meter kWh Usage")
+    if meter_reset_detected:
+        st.sidebar.warning("Meter reset detected in this period — readings before/after reset are not comparable")
+    st.sidebar.metric(
+        "Usage (period)",
+        f"{usage:,.1f} kWh",
+    )
     st.sidebar.metric(
         f"First ({first_ts.strftime('%d %b %H:%M')})",
         f"{first_reading:,.1f} kWh",
@@ -676,10 +702,6 @@ if "Total kWh (Imported)" in df.columns:
     st.sidebar.metric(
         f"Latest ({latest_ts.strftime('%d %b %H:%M')})",
         f"{latest_reading:,.1f} kWh",
-    )
-    st.sidebar.metric(
-        "Usage (period)",
-        f"{usage:,.1f} kWh",
     )
 
 # ── Sidebar: Data Download ──────────────────────────────────────────────────
@@ -852,12 +874,13 @@ if not phase_data.empty:
 logger.info("Dashboard fully loaded and ready for user interaction")
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────
-tab1, tab2, tab3, tab4 = st.tabs(
+tab1, tab2, tab3, tab4, tab5 = st.tabs(
     [
         "📊 Energy Overview",
         "⚡ Load Patterns",
         "📈 Efficiency & Power Quality",
         "📋 Meter Reads",
+        "🔬 Power Quality",
     ]
 )
 
@@ -3554,3 +3577,264 @@ with tab4:
 
             if len(gaps) > 0:
                 st.warning(f"⚠️ Found {len(gaps)} gaps in data longer than 15 minutes. This may explain differences.")
+
+# ── Tab 5: Power Quality (THD) ───────────────────────────────────────────────
+with tab5:
+    st.header("🔬 Power Quality — Total Harmonic Distortion")
+    st.markdown("""
+    High THD fries electronics and overheats transformers. IEEE 519 recommends
+    **voltage THD < 5%** and **current THD < 8%** for general systems.
+    Values above these thresholds indicate poor power quality that can cause
+    equipment damage, nuisance tripping, and increased losses.
+    """)
+
+    # THD register names
+    THD_VOLTAGE = ["THD Voltage V1N", "THD Voltage V2N", "THD Voltage V3N"]
+    THD_VOLTAGE_LL = ["THD Voltage V12", "THD Voltage V23", "THD Voltage V31"]
+    THD_CURRENT = ["THD Current I1", "THD Current I2", "THD Current I3"]
+    ALL_THD = THD_VOLTAGE + THD_VOLTAGE_LL + THD_CURRENT
+
+    # Filter raw data for THD registers
+    thd_data = raw[raw["name"].isin(ALL_THD)].copy()
+
+    if thd_data.empty:
+        st.warning(
+            "No THD data found in current dataset. "
+            "Try clicking **Refresh Data** in the sidebar to reload — "
+            "THD registers (30124–30140) may have been added after the data was cached."
+        )
+    else:
+        # Timestamps already parsed as datetime in raw — no conversion needed
+
+        # Pivot to wide format
+        thd_pivot = (
+            thd_data.groupby(["timestamp", "name"])["value"]
+            .mean()
+            .reset_index()
+            .pivot(index="timestamp", columns="name", values="value")
+            .sort_index()
+        )
+        thd_pivot.columns.name = None
+
+        # ── Radar/Spider Chart ───────────────────────────────────────────────
+        st.subheader("🕸️ THD Radar — Phase Comparison")
+        st.caption("Spot asymmetric distortion across phases at a glance")
+
+        # Calculate averages for radar
+        radar_metrics = THD_VOLTAGE + THD_CURRENT
+        radar_available = [m for m in radar_metrics if m in thd_pivot.columns]
+
+        if radar_available:
+            avg_thd = thd_pivot[radar_available].mean()
+            # Short labels for radar
+            radar_labels = {
+                "THD Voltage V1N": "V1",
+                "THD Voltage V2N": "V2",
+                "THD Voltage V3N": "V3",
+                "THD Current I1": "I1",
+                "THD Current I2": "I2",
+                "THD Current I3": "I3",
+            }
+            labels = [radar_labels.get(m, m) for m in radar_available]
+            values = [avg_thd[m] for m in radar_available]
+            # Close the polygon
+            labels_closed = labels + [labels[0]]
+            values_closed = values + [values[0]]
+
+            fig_radar = go.Figure()
+            fig_radar.add_trace(
+                go.Scatterpolar(
+                    r=values_closed,
+                    theta=labels_closed,
+                    fill="toself",
+                    fillcolor="rgba(59, 130, 246, 0.2)",
+                    line={"color": "#3B82F6", "width": 2},
+                    name="Avg THD %",
+                )
+            )
+
+            # Add threshold rings
+            voltage_limit = 5.0
+            current_limit = 8.0
+            max_val = max(max(values), current_limit) * 1.2
+
+            fig_radar.add_trace(
+                go.Scatterpolar(
+                    r=[voltage_limit] * (len(labels_closed)),
+                    theta=labels_closed,
+                    mode="lines",
+                    line={"color": "#F59E0B", "dash": "dash", "width": 1},
+                    name=f"Voltage limit ({voltage_limit}%)",
+                )
+            )
+            fig_radar.add_trace(
+                go.Scatterpolar(
+                    r=[current_limit] * (len(labels_closed)),
+                    theta=labels_closed,
+                    mode="lines",
+                    line={"color": "#EF4444", "dash": "dash", "width": 1},
+                    name=f"Current limit ({current_limit}%)",
+                )
+            )
+
+            fig_radar.update_layout(
+                polar={"radialaxis": {"visible": True, "range": [0, max_val], "ticksuffix": "%"}},
+                height=400,
+                legend={"orientation": "h", "yanchor": "bottom", "y": -0.15, "xanchor": "center", "x": 0.5},
+            )
+            st.plotly_chart(fig_radar, use_container_width=True)
+
+            # Summary KPIs
+            rc1, rc2, rc3 = st.columns(3)
+            v_thd_cols = [c for c in THD_VOLTAGE if c in thd_pivot.columns]
+            i_thd_cols = [c for c in THD_CURRENT if c in thd_pivot.columns]
+            avg_v_thd = thd_pivot[v_thd_cols].mean().mean() if v_thd_cols else 0
+            avg_i_thd = thd_pivot[i_thd_cols].mean().mean() if i_thd_cols else 0
+            max_v_thd = thd_pivot[v_thd_cols].max().max() if v_thd_cols else 0
+            rc1.metric(
+                "Avg Voltage THD",
+                f"{avg_v_thd:.2f}%",
+                delta="OK" if avg_v_thd < 5 else "HIGH",
+                delta_color="normal" if avg_v_thd < 5 else "inverse",
+            )
+            rc2.metric(
+                "Avg Current THD",
+                f"{avg_i_thd:.2f}%",
+                delta="OK" if avg_i_thd < 8 else "HIGH",
+                delta_color="normal" if avg_i_thd < 8 else "inverse",
+            )
+            rc3.metric(
+                "Peak Voltage THD",
+                f"{max_v_thd:.2f}%",
+                delta="OK" if max_v_thd < 5 else "HIGH",
+                delta_color="normal" if max_v_thd < 5 else "inverse",
+            )
+        else:
+            st.info("Not enough THD metrics for radar chart")
+
+        # ── THD Time Series ──────────────────────────────────────────────────
+        st.markdown("---")
+        st.subheader("📈 THD Over Time")
+
+        thd_chart_type = st.radio("Show", ["Voltage THD", "Current THD", "All"], horizontal=True, key="thd_chart_type")
+
+        if thd_chart_type == "Voltage THD":
+            chart_cols = [c for c in THD_VOLTAGE if c in thd_pivot.columns]
+        elif thd_chart_type == "Current THD":
+            chart_cols = [c for c in THD_CURRENT if c in thd_pivot.columns]
+        else:
+            chart_cols = [c for c in THD_VOLTAGE + THD_CURRENT if c in thd_pivot.columns]
+
+        if chart_cols:
+            fig_thd_ts = go.Figure()
+            colors = {
+                "V1N": "#3B82F6",
+                "V2N": "#22c55e",
+                "V3N": "#F59E0B",
+                "I1": "#EF4444",
+                "I2": "#8B5CF6",
+                "I3": "#EC4899",
+            }
+            for col in chart_cols:
+                short = col.replace("THD Voltage ", "").replace("THD Current ", "")
+                fig_thd_ts.add_trace(
+                    go.Scatter(
+                        x=thd_pivot.index,
+                        y=thd_pivot[col],
+                        name=col,
+                        mode="lines",
+                        line={"width": 1.5, "color": colors.get(short)},
+                    )
+                )
+            # Add limit lines
+            if thd_chart_type != "Current THD":
+                fig_thd_ts.add_hline(y=5, line_dash="dash", line_color="#F59E0B", annotation_text="Voltage limit 5%")
+            if thd_chart_type != "Voltage THD":
+                fig_thd_ts.add_hline(y=8, line_dash="dash", line_color="#EF4444", annotation_text="Current limit 8%")
+            fig_thd_ts.update_layout(
+                xaxis_title="Timestamp",
+                yaxis_title="THD (%)",
+                hovermode="x unified",
+                height=350,
+            )
+            st.plotly_chart(fig_thd_ts, use_container_width=True)
+
+        # ── Styled Data Table ────────────────────────────────────────────────
+        st.markdown("---")
+        st.subheader("📋 THD Register Data")
+
+        available_thd = [c for c in ALL_THD if c in thd_pivot.columns]
+        if available_thd:
+            # Resample to hourly averages for readable table
+            thd_table = thd_pivot[available_thd].resample("h").mean().dropna(how="all")
+
+            if not thd_table.empty:
+                # Rename columns to shorter labels
+                short_names = {
+                    "THD Voltage V1N": "V1N %",
+                    "THD Voltage V2N": "V2N %",
+                    "THD Voltage V3N": "V3N %",
+                    "THD Voltage V12": "V12 %",
+                    "THD Voltage V23": "V23 %",
+                    "THD Voltage V31": "V31 %",
+                    "THD Current I1": "I1 %",
+                    "THD Current I2": "I2 %",
+                    "THD Current I3": "I3 %",
+                }
+                thd_display = thd_table.rename(columns=short_names)
+                thd_display.index = thd_display.index.strftime("%Y-%m-%d %H:%M")
+                thd_display.index.name = "Timestamp"
+
+                # Style with gradient — high values turn red
+                styled = thd_display.style.background_gradient(
+                    cmap="RdYlGn_r",  # Red=high (bad), Green=low (good)
+                    vmin=0,
+                    vmax=10,
+                ).format("{:.2f}")
+
+                st.dataframe(styled, use_container_width=True, height=400)
+
+                # Download
+                csv_thd = thd_display.to_csv()
+                st.download_button(
+                    "📥 Download THD Data",
+                    data=csv_thd,
+                    file_name=f"thd_{start_date}_{end_date}.csv",
+                    mime="text/csv",
+                )
+            else:
+                st.info("No hourly THD data available for the selected period")
+        else:
+            st.info("No THD columns found in data")
+
+        # ── IEEE 519 Reference ───────────────────────────────────────────────
+        with st.expander("📚 Understanding THD & IEEE 519 Limits"):
+            st.markdown("""
+            ### What is THD?
+
+            **Total Harmonic Distortion** measures how much the actual voltage/current
+            waveform deviates from a pure sine wave. Higher THD = dirtier power.
+
+            ### IEEE 519 Recommended Limits
+
+            | Metric | Limit | Risk if exceeded |
+            |--------|-------|-----------------|
+            | Voltage THD (individual) | < 5% | Transformer overheating, insulation stress |
+            | Voltage THD (system) | < 8% | Equipment malfunction, relay misoperation |
+            | Current THD | < 8% | Conductor overheating, neutral overload |
+
+            ### Common Causes of High THD
+
+            - **Variable Frequency Drives (VFDs)** — major source of current harmonics
+            - **Switch-mode power supplies** — computers, LED drivers, chargers
+            - **UPS systems** — especially older designs
+            - **Saturated transformers** — from DC offset or overvoltage
+
+            ### Consequences
+
+            - **Transformers**: Eddy current losses increase with harmonic frequency squared (K-factor derating)
+            - **Capacitors**: Harmonic currents cause resonance → overheating → failure
+            - **Motors**: Torque pulsations, bearing wear, increased losses
+            - **Neutral conductor**: 3rd harmonics add (don't cancel) in 3-phase systems → overloaded neutral
+            - **Electronics**: Misfiring of thyristors/SCRs, data errors, premature component failure
+            """)

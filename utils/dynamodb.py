@@ -65,6 +65,15 @@ REGISTER_NAME_MAP: dict[str, str] = {
     "30096": "Total kWh (Imported)",
     "30098": "Total kWh (Exported)",
     "30122": "Neutral Current",
+    "30124": "THD Voltage V1N",
+    "30126": "THD Voltage V2N",
+    "30128": "THD Voltage V3N",
+    "30130": "THD Voltage V12",
+    "30132": "THD Voltage V23",
+    "30134": "THD Voltage V31",
+    "30136": "THD Current I1",
+    "30138": "THD Current I2",
+    "30140": "THD Current I3",
 }
 
 # Log configuration status
