@@ -3684,6 +3684,15 @@ with tab5:
             )
             st.plotly_chart(fig_radar, use_container_width=True)
 
+            st.caption(
+                "**I1/I2/I3** are the currents on each of the three phases (L1/L2/L3); "
+                "**V1/V2/V3** are the phase-to-neutral voltages. "
+                "Each spoke represents a phase. A perfectly balanced system would show a symmetrical shape. "
+                "Spikes reaching the red (voltage) or orange (current) dashed rings indicate IEEE 519 limit breaches. "
+                "A lopsided shape means one phase has worse distortion — check loads on that phase "
+                "(e.g. VFDs, LED drivers, or switch-mode power supplies unevenly distributed)."
+            )
+
             # Summary KPIs
             rc1, rc2, rc3 = st.columns(3)
             v_thd_cols = [c for c in THD_VOLTAGE if c in thd_pivot.columns]
