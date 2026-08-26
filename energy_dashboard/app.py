@@ -606,7 +606,7 @@ if "value" not in raw.columns:
         st.stop()
 
 # ── Pivot: long → wide ────────────────────────────────────────────────────────
-METRICS = ["Total kW", "Total kVA", "Total kVAr", "Average PF", "Total kWh (Imported)"]
+METRICS = ["Total kW", "Total kVA", "Total kVAr", "Average PF", "kWh"]
 logger.info(f"Pivoting data for metrics: {METRICS}")
 df_filtered = raw[raw["name"].isin(METRICS)].copy()
 
@@ -629,6 +629,10 @@ if missing:
 df = df.dropna(subset=[m for m in METRICS if m in df.columns], how="all")
 logger.info(f"Pivoted data shape: {df.shape} (after removing null rows)")
 
+# Rename cumulative register column to avoid clash with derived interval column
+if "kWh" in df.columns:
+    df.rename(columns={"kWh": "Cumulative kWh"}, inplace=True)
+
 if "Total kW" in df.columns:
     df["Max Demand kW"] = (df["Total kW"] / df["Total kW"].max()) * MIC
     logger.info("Calculated Max Demand kW column")
@@ -636,13 +640,13 @@ if "Total kW" in df.columns:
 # ── Derive interval kWh from cumulative meter readings ───────────────────────
 METER_ROLLOVER = 1_000_000.0  # Rayleigh RIF-400 rolls over at ~999,999.9 kWh
 MAX_INTERVAL_KWH = 500.0  # Max plausible kWh between readings (~5 min intervals)
-if "Total kWh (Imported)" in df.columns:
-    diff = df["Total kWh (Imported)"].diff()
+if "Cumulative kWh" in df.columns:
+    diff = df["Cumulative kWh"].diff()
     # Handle rollover: only treat as rollover if reading was near max before dropping near zero
     rollover_mask = diff < 0
     if rollover_mask.any():
-        prev_vals = df["Total kWh (Imported)"].shift(1)
-        curr_vals = df["Total kWh (Imported)"]
+        prev_vals = df["Cumulative kWh"].shift(1)
+        curr_vals = df["Cumulative kWh"]
         # True rollover: previous reading > 900k and current < 100k
         true_rollover = rollover_mask & (prev_vals > 900_000) & (curr_vals < 100_000)
         # Meter reset/config change: large drop that isn't a real rollover
@@ -657,7 +661,7 @@ if "Total kWh (Imported)" in df.columns:
     diff = diff.clip(lower=0, upper=MAX_INTERVAL_KWH)
     df["kWh"] = diff
     df.loc[df.index[0], "kWh"] = 0.0
-    logger.info("Computed interval kWh from meter readings")
+    logger.info("Computed interval kWh from meter readings (register 30058)")
 elif "Total kW" in df.columns:
     # Fallback: approximate from power if meter readings unavailable
     time_diff = df["timestamp"].diff().dt.total_seconds() / 3600
@@ -677,32 +681,58 @@ st.session_state.pf_target = pf_target
 logger.info("Data stored in session state for multi-page access")
 
 # ── Sidebar: Meter Readings ──────────────────────────────────────────────────
-if "Total kWh (Imported)" in df.columns:
-    first_reading = df["Total kWh (Imported)"].iloc[0]
-    latest_reading = df["Total kWh (Imported)"].iloc[-1]
+if "Cumulative kWh" in df.columns:
+    first_reading = df["Cumulative kWh"].iloc[0]
+    latest_reading = df["Cumulative kWh"].iloc[-1]
     first_ts = df["timestamp"].iloc[0]
     latest_ts = df["timestamp"].iloc[-1]
     # Use summed interval kWh (handles rollover correctly)
     usage = df["kWh"].sum()
-    # Detect meter reset: latest reading lower than first by a significant amount
-    meter_reset_detected = latest_reading < first_reading - 1000
+
+    # Detect meter reset: find where reading drops by more than 1000 kWh
+    kwh_diff = df["Cumulative kWh"].diff()
+    reset_points = kwh_diff < -1000
 
     st.sidebar.markdown("---")
     st.sidebar.markdown("### 🔢 Meter kWh Usage")
-    if meter_reset_detected:
-        st.sidebar.warning("Meter reset detected in this period — readings before/after reset are not comparable")
     st.sidebar.metric(
         "Usage (period)",
         f"{usage:,.1f} kWh",
     )
-    st.sidebar.metric(
-        f"First ({first_ts.strftime('%d %b %H:%M')})",
-        f"{first_reading:,.1f} kWh",
-    )
-    st.sidebar.metric(
-        f"Latest ({latest_ts.strftime('%d %b %H:%M')})",
-        f"{latest_reading:,.1f} kWh",
-    )
+    if reset_points.any():
+        # Show readings split by pre/post reset
+        reset_idx = reset_points.idxmax()
+        pre_reset_last = df["Cumulative kWh"].iloc[reset_idx - 1]
+        pre_reset_ts = df["timestamp"].iloc[reset_idx - 1]
+        post_reset_first = df["Cumulative kWh"].iloc[reset_idx]
+        post_reset_ts = df["timestamp"].iloc[reset_idx]
+
+        st.sidebar.warning(
+            f"**Meter reset** on {post_reset_ts.strftime('%d %b %H:%M')} — "
+            f"counter dropped from {pre_reset_last:,.1f} to {post_reset_first:,.1f} kWh. "
+            f"Usage is summed from 5-min interval diffs, skipping the reset."
+        )
+        st.sidebar.metric(
+            f"Before reset ({pre_reset_ts.strftime('%d %b %H:%M')})",
+            f"{pre_reset_last:,.1f} kWh",
+        )
+        st.sidebar.metric(
+            f"After reset ({post_reset_ts.strftime('%d %b %H:%M')})",
+            f"{post_reset_first:,.1f} kWh",
+        )
+        st.sidebar.metric(
+            f"Latest ({latest_ts.strftime('%d %b %H:%M')})",
+            f"{latest_reading:,.1f} kWh",
+        )
+    else:
+        st.sidebar.metric(
+            f"First ({first_ts.strftime('%d %b %H:%M')})",
+            f"{first_reading:,.1f} kWh",
+        )
+        st.sidebar.metric(
+            f"Latest ({latest_ts.strftime('%d %b %H:%M')})",
+            f"{latest_reading:,.1f} kWh",
+        )
 
 # ── Sidebar: Data Download ──────────────────────────────────────────────────
 st.sidebar.markdown("---")
