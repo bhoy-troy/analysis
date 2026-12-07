@@ -171,33 +171,28 @@ def calculate_power_angle(pf: float) -> float | None:
 #### Validation Functions
 
 ```python
-def is_power_triangle_valid(
-    kw: float, 
-    kvar: float, 
-    kva: float, 
-    tolerance: float = 0.02
-) -> tuple[bool, dict]:
+def is_power_triangle_valid(kw: float, kvar: float, kva: float, tolerance: float = 0.02) -> tuple[bool, dict]:
     """
     Verify if kW, kVAr, kVA satisfy power triangle relationship.
-    
+
     Checks: kVA² ≈ kW² + kVAr² (within tolerance)
-    
+
     Args:
         kw: Real power
         kvar: Reactive power
         kva: Apparent power (from meter)
         tolerance: Acceptable deviation as decimal (default 0.02 = 2%)
-    
+
     Returns:
         Tuple of (is_valid, details_dict)
-        
+
         details_dict contains:
         - calculated_kva: kVA calculated from kW and kVAr
         - meter_kva: kVA from meter
         - deviation_pct: Percentage difference
         - within_tolerance: Boolean
         - formula_used: String description
-        
+
     Example:
         >>> is_power_triangle_valid(300, 400, 500, tolerance=0.02)
         (True, {
@@ -214,18 +209,18 @@ def is_power_triangle_valid(
 def verify_power_readings_df(
     df: pd.DataFrame,
     kw_col: str = "Total kW",
-    kvar_col: str = "Total kVAr", 
+    kvar_col: str = "Total kVAr",
     kva_col: str = "Total kVA",
     pf_col: str = "Average PF",
-    tolerance: float = 0.02
+    tolerance: float = 0.02,
 ) -> pd.DataFrame:
     """
     Verify power readings in DataFrame and flag inconsistencies.
-    
+
     Performs two validations per row:
     1. Power triangle: kVA² = kW² + kVAr²
     2. Power factor: PF = kW / kVA
-    
+
     Args:
         df: DataFrame with power readings
         kw_col: Column name for real power
@@ -233,7 +228,7 @@ def verify_power_readings_df(
         kva_col: Column name for apparent power
         pf_col: Column name for power factor
         tolerance: Acceptable deviation (default 0.02 = 2%)
-    
+
     Returns:
         DataFrame with original data plus verification columns:
         - calculated_kva: kVA from √(kW² + kVAr²)
@@ -243,10 +238,10 @@ def verify_power_readings_df(
         - kva_valid: Boolean (kVA within tolerance)
         - pf_valid: Boolean (PF within tolerance)
         - is_valid: Boolean (both kVA and PF valid)
-        
+
     Raises:
         ValueError: If required columns are missing from DataFrame
-        
+
     Example:
         >>> df_verified = verify_power_readings_df(df, tolerance=0.02)
         >>> invalid_readings = df_verified[~df_verified['is_valid']]
@@ -535,29 +530,34 @@ from utils.calculations import (
     is_power_triangle_valid,
 )
 
+
 def test_calculate_kva_3_4_5_triangle():
     """Test with known Pythagorean triple"""
     assert calculate_kva_from_kw_kvar(300, 400) == pytest.approx(500.0)
+
 
 def test_calculate_pf_perfect_efficiency():
     """Test PF = 1.0 when kVAr = 0"""
     assert calculate_pf_from_kw_kva(100, 100) == pytest.approx(1.0)
 
+
 def test_calculate_pf_zero_division():
     """Test division by zero handling"""
     assert calculate_pf_from_kw_kva(100, 0) is None
+
 
 def test_power_triangle_valid():
     """Test validation with perfect triangle"""
     valid, details = is_power_triangle_valid(300, 400, 500, tolerance=0.02)
     assert valid is True
-    assert details['deviation_pct'] == pytest.approx(0.0)
+    assert details["deviation_pct"] == pytest.approx(0.0)
+
 
 def test_power_triangle_invalid():
     """Test validation with incorrect values"""
     valid, details = is_power_triangle_valid(300, 400, 600, tolerance=0.02)
     assert valid is False
-    assert details['deviation_pct'] > 2.0
+    assert details["deviation_pct"] > 2.0
 ```
 
 #### Integration Tests (Manual Dashboard Testing)

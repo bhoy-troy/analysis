@@ -105,8 +105,6 @@ ImportError: cannot import name 'calculate_capacitor_kvar_required' from 'utils.
 Add to `utils/calculations.py` (at the end of the file, after existing power triangle functions):
 
 ```python
-
-
 # ─── Power Factor Correction Calculations ─────────────────────────────────────
 
 
@@ -261,8 +259,6 @@ ImportError: cannot import name 'calculate_kva_reduction' from 'utils.calculatio
 Add to `utils/calculations.py` (after calculate_capacitor_kvar_required):
 
 ```python
-
-
 def calculate_kva_reduction(kw: float, pf_current: float, pf_target: float) -> float | None:
     """
     Calculate kVA reduction from power factor improvement.
@@ -398,8 +394,6 @@ ImportError: cannot import name 'calculate_monthly_capacity_savings' from 'utils
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def calculate_monthly_capacity_savings(kva_before: float, kva_after: float, tariff: dict) -> float | None:
     """
     Calculate monthly € savings from reduced kVA capacity charges.
@@ -512,8 +506,6 @@ ImportError: cannot import name 'calculate_annual_capacity_savings' from 'utils.
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def calculate_annual_capacity_savings(kva_before: float, kva_after: float, tariff: dict) -> float | None:
     """
     Calculate annual € savings from reduced kVA capacity charges.
@@ -644,8 +636,6 @@ ImportError: cannot import name 'calculate_optimal_pf_target' from 'utils.calcul
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def calculate_optimal_pf_target(
     kw: float, pf_current: float, tariff: dict, min_pf: float = 0.90, max_pf: float = 0.99
 ) -> dict | None:
@@ -819,9 +809,7 @@ def test_calculate_pf_correction_savings_df_custom_columns():
     """Test with custom column names"""
     df = pd.DataFrame({"kW": [300], "PF": [0.7]})
 
-    result = calculate_pf_correction_savings_df(
-        df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95, kw_col="kW", pf_col="PF"
-    )
+    result = calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95, kw_col="kW", pf_col="PF")
 
     assert "kvar_required" in result.columns
     assert result["kvar_required"].iloc[0] == pytest.approx(204.08, rel=1e-2)
@@ -880,8 +868,6 @@ ImportError: cannot import name 'calculate_pf_correction_savings_df' from 'utils
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def calculate_pf_correction_savings_df(
     df: pd.DataFrame,
     tariff: dict,
@@ -935,36 +921,42 @@ def calculate_pf_correction_savings_df(
 
     # Calculate kVAr required
     result["kvar_required"] = result.apply(
-        lambda row: calculate_capacitor_kvar_required(row[kw_col], row[pf_col], pf_target)
-        if pd.notna(row[kw_col]) and pd.notna(row[pf_col])
-        else None,
+        lambda row: (
+            calculate_capacitor_kvar_required(row[kw_col], row[pf_col], pf_target)
+            if pd.notna(row[kw_col]) and pd.notna(row[pf_col])
+            else None
+        ),
         axis=1,
     )
 
     # Calculate kVA before correction
     result["kva_before"] = result.apply(
-        lambda row: row[kw_col] / row[pf_col] if pd.notna(row[kw_col]) and pd.notna(row[pf_col]) and row[pf_col] > 0 else None,
+        lambda row: (
+            row[kw_col] / row[pf_col] if pd.notna(row[kw_col]) and pd.notna(row[pf_col]) and row[pf_col] > 0 else None
+        ),
         axis=1,
     )
 
     # Calculate kVA after correction
-    result["kva_after"] = result.apply(
-        lambda row: row[kw_col] / pf_target if pd.notna(row[kw_col]) else None, axis=1
-    )
+    result["kva_after"] = result.apply(lambda row: row[kw_col] / pf_target if pd.notna(row[kw_col]) else None, axis=1)
 
     # Calculate kVA reduction
     result["kva_reduction"] = result.apply(
-        lambda row: calculate_kva_reduction(row[kw_col], row[pf_col], pf_target)
-        if pd.notna(row[kw_col]) and pd.notna(row[pf_col])
-        else None,
+        lambda row: (
+            calculate_kva_reduction(row[kw_col], row[pf_col], pf_target)
+            if pd.notna(row[kw_col]) and pd.notna(row[pf_col])
+            else None
+        ),
         axis=1,
     )
 
     # Calculate monthly savings
     result["monthly_savings_eur"] = result.apply(
-        lambda row: calculate_monthly_capacity_savings(row["kva_before"], row["kva_after"], tariff)
-        if pd.notna(row["kva_before"]) and pd.notna(row["kva_after"])
-        else None,
+        lambda row: (
+            calculate_monthly_capacity_savings(row["kva_before"], row["kva_after"], tariff)
+            if pd.notna(row["kva_before"]) and pd.notna(row["kva_after"])
+            else None
+        ),
         axis=1,
     )
 
@@ -1103,6 +1095,7 @@ import math
 
 import pandas as pd
 import logging
+
 logger = logging.getLogger(__name__)
 ```
 

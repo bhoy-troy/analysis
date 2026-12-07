@@ -87,8 +87,6 @@ ImportError: cannot import name 'calculate_kva_from_kw_kvar' from 'utils.calcula
 Add to `utils/calculations.py` (at the end of the file, after existing functions):
 
 ```python
-
-
 # ─── Power Triangle Calculations ──────────────────────────────────────────────
 
 
@@ -217,8 +215,6 @@ ImportError: cannot import name 'calculate_pf_from_kw_kva' from 'utils.calculati
 Add to `utils/calculations.py` (after calculate_kva_from_kw_kvar):
 
 ```python
-
-
 def calculate_pf_from_kw_kva(kw: float, kva: float) -> float | None:
     """
     Calculate power factor from real and apparent power.
@@ -336,8 +332,6 @@ ImportError: cannot import name 'calculate_kvar_from_kw_kva' from 'utils.calcula
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def calculate_kvar_from_kw_kva(kw: float, kva: float) -> float | None:
     """
     Calculate reactive power from real and apparent power.
@@ -468,8 +462,6 @@ ImportError: cannot import name 'calculate_kw_from_kva_pf' from 'utils.calculati
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def calculate_kw_from_kva_pf(kva: float, pf: float) -> float | None:
     """
     Calculate real power from apparent power and power factor.
@@ -588,8 +580,6 @@ ImportError: cannot import name 'calculate_kvar_from_kw_pf' from 'utils.calculat
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def calculate_kvar_from_kw_pf(kw: float, pf: float) -> float | None:
     """
     Calculate reactive power from real power and power factor.
@@ -726,8 +716,6 @@ ImportError: cannot import name 'calculate_power_angle' from 'utils.calculations
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def calculate_power_angle(pf: float) -> float | None:
     """
     Calculate power angle (θ) from power factor.
@@ -800,44 +788,44 @@ def test_is_power_triangle_valid_perfect_3_4_5():
     """Test with perfect 3-4-5 triangle"""
     valid, details = is_power_triangle_valid(300, 400, 500, tolerance=0.02)
     assert valid is True
-    assert details['calculated_kva'] == pytest.approx(500.0, rel=1e-9)
-    assert details['meter_kva'] == 500
-    assert details['deviation_pct'] == pytest.approx(0.0, abs=0.01)
-    assert details['within_tolerance'] is True
+    assert details["calculated_kva"] == pytest.approx(500.0, rel=1e-9)
+    assert details["meter_kva"] == 500
+    assert details["deviation_pct"] == pytest.approx(0.0, abs=0.01)
+    assert details["within_tolerance"] is True
 
 
 def test_is_power_triangle_valid_within_tolerance():
     """Test with 1% deviation (within 2% tolerance)"""
     valid, details = is_power_triangle_valid(300, 400, 505, tolerance=0.02)
     assert valid is True
-    assert details['calculated_kva'] == pytest.approx(500.0, rel=1e-9)
-    assert details['meter_kva'] == 505
-    assert details['deviation_pct'] == pytest.approx(1.0, abs=0.1)
-    assert details['within_tolerance'] is True
+    assert details["calculated_kva"] == pytest.approx(500.0, rel=1e-9)
+    assert details["meter_kva"] == 505
+    assert details["deviation_pct"] == pytest.approx(1.0, abs=0.1)
+    assert details["within_tolerance"] is True
 
 
 def test_is_power_triangle_valid_outside_tolerance():
     """Test with 5% deviation (outside 2% tolerance)"""
     valid, details = is_power_triangle_valid(300, 400, 525, tolerance=0.02)
     assert valid is False
-    assert details['calculated_kva'] == pytest.approx(500.0, rel=1e-9)
-    assert details['meter_kva'] == 525
-    assert details['deviation_pct'] == pytest.approx(5.0, abs=0.1)
-    assert details['within_tolerance'] is False
+    assert details["calculated_kva"] == pytest.approx(500.0, rel=1e-9)
+    assert details["meter_kva"] == 525
+    assert details["deviation_pct"] == pytest.approx(5.0, abs=0.1)
+    assert details["within_tolerance"] is False
 
 
 def test_is_power_triangle_valid_perfect_pf():
     """Test with PF = 1.0 (zero reactive power)"""
     valid, details = is_power_triangle_valid(100, 0, 100, tolerance=0.02)
     assert valid is True
-    assert details['deviation_pct'] == pytest.approx(0.0, abs=0.01)
+    assert details["deviation_pct"] == pytest.approx(0.0, abs=0.01)
 
 
 def test_is_power_triangle_valid_tight_tolerance():
     """Test with very tight tolerance (0.5%)"""
     valid, details = is_power_triangle_valid(300, 400, 503, tolerance=0.005)
     assert valid is False
-    assert details['deviation_pct'] == pytest.approx(0.6, abs=0.1)
+    assert details["deviation_pct"] == pytest.approx(0.6, abs=0.1)
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -857,8 +845,6 @@ ImportError: cannot import name 'is_power_triangle_valid' from 'utils.calculatio
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def is_power_triangle_valid(kw: float, kvar: float, kva: float, tolerance: float = 0.02) -> tuple[bool, dict]:
     """
     Verify if kW, kVAr, kVA satisfy power triangle relationship.
@@ -1038,8 +1024,6 @@ ImportError: cannot import name 'verify_power_readings_df' from 'utils.calculati
 Add to `utils/calculations.py`:
 
 ```python
-
-
 def verify_power_readings_df(
     df: pd.DataFrame,
     kw_col: str = "Total kW",
@@ -1113,9 +1097,7 @@ def verify_power_readings_df(
     # Determine validity
     tolerance_pct = tolerance * 100
 
-    result["kva_valid"] = result["kva_deviation_pct"].apply(
-        lambda x: x <= tolerance_pct if x is not None else False
-    )
+    result["kva_valid"] = result["kva_deviation_pct"].apply(lambda x: x <= tolerance_pct if x is not None else False)
 
     result["pf_valid"] = result["pf_deviation_pct"].apply(lambda x: x <= tolerance_pct if x is not None else False)
 
@@ -1253,9 +1235,7 @@ Replace the placeholder `st.info("🚧 ...")` line with:
 st.subheader("🧮 Interactive Calculator")
 st.markdown("Calculate missing power values from known parameters.")
 
-tab1, tab2, tab3, tab4 = st.tabs(
-    ["📊 Calculate kVA", "📈 Calculate PF", "⚡ Calculate kVAr", "🔋 Calculate kW"]
-)
+tab1, tab2, tab3, tab4 = st.tabs(["📊 Calculate kVA", "📈 Calculate PF", "⚡ Calculate kVAr", "🔋 Calculate kW"])
 
 # ── Tab 1: Calculate kVA ──────────────────────────────────────────────────────
 with tab1:
@@ -1635,7 +1615,9 @@ Substituting values:
             )
 
         kvar_result_t3_opt2 = calculate_kvar_from_kw_pf(kw_input_t3_opt2, pf_input_t3)
-        kva_result_t3_opt2 = calculate_kva_from_kw_kvar(kw_input_t3_opt2, kvar_result_t3_opt2) if kvar_result_t3_opt2 else None
+        kva_result_t3_opt2 = (
+            calculate_kva_from_kw_kvar(kw_input_t3_opt2, kvar_result_t3_opt2) if kvar_result_t3_opt2 else None
+        )
         angle_result_t3_opt2 = calculate_power_angle(pf_input_t3)
 
         st.markdown("---")
@@ -1862,14 +1844,17 @@ else:
     )
 
     # Tolerance slider
-    tolerance = st.slider(
-        "Tolerance (%)",
-        min_value=0.5,
-        max_value=5.0,
-        value=2.0,
-        step=0.1,
-        help="Acceptable deviation percentage (typical meter accuracy: 0.5-2%)",
-    ) / 100
+    tolerance = (
+        st.slider(
+            "Tolerance (%)",
+            min_value=0.5,
+            max_value=5.0,
+            value=2.0,
+            step=0.1,
+            help="Acceptable deviation percentage (typical meter accuracy: 0.5-2%)",
+        )
+        / 100
+    )
 
     # Verify button
     if st.button("🔍 Verify Data", type="primary", use_container_width=True):
@@ -1976,7 +1961,8 @@ else:
             display_cols = [col for col in display_cols if col in display_df.columns]
 
             st.dataframe(
-                display_df[display_cols].style.format(
+                display_df[display_cols]
+                .style.format(
                     {
                         "Total kW": "{:.2f}",
                         "Total kVA": "{:.2f}",
@@ -1986,7 +1972,8 @@ else:
                         "calculated_pf": "{:.3f}",
                         "pf_deviation_pct": "{:.2f}%",
                     }
-                ).applymap(
+                )
+                .applymap(
                     lambda x: "background-color: #ffcccc" if x == False else "",
                     subset=["is_valid"] if "is_valid" in display_df.columns else [],
                 ),

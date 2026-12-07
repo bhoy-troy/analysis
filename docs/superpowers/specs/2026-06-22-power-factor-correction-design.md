@@ -39,25 +39,21 @@ Add 6 new functions to existing `utils/calculations.py` (after existing power tr
 ### Function 1: `calculate_capacitor_kvar_required`
 
 ```python
-def calculate_capacitor_kvar_required(
-    kw: float, 
-    pf_current: float, 
-    pf_target: float
-) -> float | None:
+def calculate_capacitor_kvar_required(kw: float, pf_current: float, pf_target: float) -> float | None:
     """
     Calculate capacitor bank size needed to improve power factor.
-    
+
     Formula: kVAr = kW × (tan(θ_current) - tan(θ_target))
     where θ = arccos(PF)
-    
+
     Args:
         kw: Real power in kilowatts
         pf_current: Current power factor (0 to 1.0)
         pf_target: Target power factor (0 to 1.0)
-        
+
     Returns:
         Required capacitor size in kVAr, or None if invalid
-        
+
     Example:
         >>> calculate_capacitor_kvar_required(300, 0.7, 0.95)
         204.08  # Need ~204 kVAr capacitor
@@ -80,27 +76,23 @@ Capacitor:      kVAr_cap = kVAr₁ - kVAr₂ = kW × (tan(θ₁) - tan(θ₂))
 ### Function 2: `calculate_kva_reduction`
 
 ```python
-def calculate_kva_reduction(
-    kw: float, 
-    pf_current: float, 
-    pf_target: float
-) -> float | None:
+def calculate_kva_reduction(kw: float, pf_current: float, pf_target: float) -> float | None:
     """
     Calculate kVA reduction from power factor improvement.
-    
-    Formula: 
+
+    Formula:
         kVA_before = kW / PF_current
         kVA_after = kW / PF_target
         Reduction = kVA_before - kVA_after
-    
+
     Args:
         kw: Real power in kilowatts
         pf_current: Current power factor (0 to 1.0)
         pf_target: Target power factor (0 to 1.0)
-        
+
     Returns:
         kVA reduction, or None if invalid
-        
+
     Example:
         >>> calculate_kva_reduction(300, 0.7, 0.95)
         112.28  # Save ~112 kVA
@@ -116,25 +108,21 @@ def calculate_kva_reduction(
 ### Function 3: `calculate_monthly_capacity_savings`
 
 ```python
-def calculate_monthly_capacity_savings(
-    kva_before: float,
-    kva_after: float, 
-    tariff: dict
-) -> float | None:
+def calculate_monthly_capacity_savings(kva_before: float, kva_after: float, tariff: dict) -> float | None:
     """
     Calculate monthly € savings from reduced kVA capacity charges.
-    
+
     Uses tariff structure from utils/tariffs.py:
         - DUoS capacity charge (€/kVA/month)
-    
+
     Args:
         kva_before: Apparent power before correction (kVA)
         kva_after: Apparent power after correction (kVA)
         tariff: Tariff dict (e.g., INDUSTRIAL_LEU_TARIFF)
-        
+
     Returns:
         Monthly savings in euros, or None if invalid
-        
+
     Example:
         >>> from utils.tariffs import INDUSTRIAL_LEU_TARIFF
         >>> calculate_monthly_capacity_savings(428, 315, INDUSTRIAL_LEU_TARIFF)
@@ -165,24 +153,20 @@ Monthly savings = 113 × €2.8948 = €327.11
 ### Function 4: `calculate_annual_capacity_savings`
 
 ```python
-def calculate_annual_capacity_savings(
-    kva_before: float,
-    kva_after: float,
-    tariff: dict
-) -> float | None:
+def calculate_annual_capacity_savings(kva_before: float, kva_after: float, tariff: dict) -> float | None:
     """
     Calculate annual € savings from reduced kVA capacity charges.
-    
+
     Simple wrapper: monthly savings × 12
-    
+
     Args:
         kva_before: Apparent power before correction (kVA)
         kva_after: Apparent power after correction (kVA)
         tariff: Tariff dict (e.g., INDUSTRIAL_LEU_TARIFF)
-        
+
     Returns:
         Annual savings in euros, or None if invalid
-        
+
     Example:
         >>> from utils.tariffs import INDUSTRIAL_LEU_TARIFF
         >>> calculate_annual_capacity_savings(428, 315, INDUSTRIAL_LEU_TARIFF)
@@ -199,25 +183,21 @@ def calculate_annual_capacity_savings(
 
 ```python
 def calculate_optimal_pf_target(
-    kw: float,
-    pf_current: float,
-    tariff: dict,
-    min_pf: float = 0.90,
-    max_pf: float = 0.99
+    kw: float, pf_current: float, tariff: dict, min_pf: float = 0.90, max_pf: float = 0.99
 ) -> dict | None:
     """
     Find optimal target PF that maximizes savings per kVAr.
-    
-    Iterates through PF range (0.90 to 0.99 in 0.01 steps) and 
+
+    Iterates through PF range (0.90 to 0.99 in 0.01 steps) and
     calculates savings-to-kVAr ratio to find the sweet spot.
-    
+
     Args:
         kw: Real power in kilowatts
         pf_current: Current power factor (0 to 1.0)
         tariff: Tariff dict
         min_pf: Minimum target PF to consider (default 0.90)
         max_pf: Maximum target PF to consider (default 0.99)
-        
+
     Returns:
         Dict with optimal solution, or None if invalid:
         {
@@ -226,7 +206,7 @@ def calculate_optimal_pf_target(
             'annual_savings': 3925.32,
             'savings_per_kvar': 19.23
         }
-        
+
     Example:
         >>> from utils.tariffs import INDUSTRIAL_LEU_TARIFF
         >>> result = calculate_optimal_pf_target(300, 0.7, INDUSTRIAL_LEU_TARIFF)
@@ -255,15 +235,11 @@ def calculate_optimal_pf_target(
 
 ```python
 def calculate_pf_correction_savings_df(
-    df: pd.DataFrame,
-    tariff: dict,
-    pf_target: float = 0.95,
-    kw_col: str = "Total kW",
-    pf_col: str = "Average PF"
+    df: pd.DataFrame, tariff: dict, pf_target: float = 0.95, kw_col: str = "Total kW", pf_col: str = "Average PF"
 ) -> pd.DataFrame:
     """
     Calculate PF correction savings for entire dataset.
-    
+
     Adds columns to DataFrame with correction analysis:
         - kvar_required: Capacitor size needed (kVAr)
         - kva_before: Current apparent power (kVA)
@@ -271,24 +247,24 @@ def calculate_pf_correction_savings_df(
         - kva_reduction: kVA saved
         - monthly_savings_eur: Monthly € savings
         - annual_savings_eur: Annual € savings
-    
+
     Args:
         df: DataFrame with power readings
         tariff: Tariff dict
         pf_target: Target power factor (default 0.95)
         kw_col: Column name for real power
         pf_col: Column name for current power factor
-        
+
     Returns:
         DataFrame with original data plus correction columns
-        
+
     Raises:
         ValueError: If required columns missing
-        
+
     Example:
         >>> from utils.tariffs import INDUSTRIAL_LEU_TARIFF
         >>> df_with_savings = calculate_pf_correction_savings_df(
-        ...     df, 
+        ...     df,
         ...     INDUSTRIAL_LEU_TARIFF,
         ...     pf_target=0.95
         ... )
@@ -302,10 +278,8 @@ def calculate_pf_correction_savings_df(
 2. Create copy of DataFrame
 3. Apply vectorized calculations where possible:
    ```python
-   result['kvar_required'] = result.apply(
-       lambda row: calculate_capacitor_kvar_required(
-           row[kw_col], row[pf_col], pf_target
-       ), axis=1
+   result["kvar_required"] = result.apply(
+       lambda row: calculate_capacitor_kvar_required(row[kw_col], row[pf_col], pf_target), axis=1
    )
    ```
 4. Calculate remaining columns
@@ -366,6 +340,7 @@ def test_capacitor_sizing_known_value():
     kvar = calculate_capacitor_kvar_required(300, 0.7, 0.95)
     assert kvar == pytest.approx(204.08, rel=1e-2)
 
+
 def test_kva_reduction():
     """Test kVA reduction calculation"""
     reduction = calculate_kva_reduction(300, 0.7, 0.95)
@@ -377,23 +352,22 @@ def test_kva_reduction():
 def test_monthly_savings_industrial_tariff():
     """Test monthly savings with Industrial LEU tariff"""
     from utils.tariffs import INDUSTRIAL_LEU_TARIFF
-    
+
     kva_before = 428.57  # 300kW / 0.7
-    kva_after = 315.79   # 300kW / 0.95
-    
-    savings = calculate_monthly_capacity_savings(
-        kva_before, kva_after, INDUSTRIAL_LEU_TARIFF
-    )
-    
+    kva_after = 315.79  # 300kW / 0.95
+
+    savings = calculate_monthly_capacity_savings(kva_before, kva_after, INDUSTRIAL_LEU_TARIFF)
+
     # Expected: (428.57 - 315.79) × 2.8948 = 326.48
     assert savings == pytest.approx(326.48, rel=1e-2)
+
 
 def test_annual_savings():
     """Test annual savings calculation"""
     from utils.tariffs import INDUSTRIAL_LEU_TARIFF
-    
+
     annual = calculate_annual_capacity_savings(428.57, 315.79, INDUSTRIAL_LEU_TARIFF)
-    
+
     # Expected: 326.48 × 12 = 3917.76
     assert annual == pytest.approx(3917.76, rel=1e-2)
 ```
@@ -405,25 +379,30 @@ def test_invalid_pf_direction():
     kvar = calculate_capacitor_kvar_required(300, 0.95, 0.7)
     assert kvar is None
 
+
 def test_already_good_pf():
     """Test when current PF >= target"""
     kvar = calculate_capacitor_kvar_required(300, 0.96, 0.95)
     assert kvar == 0.0
+
 
 def test_perfect_pf():
     """Test with PF = 1.0"""
     kvar = calculate_capacitor_kvar_required(300, 1.0, 0.95)
     assert kvar == 0.0
 
+
 def test_zero_kw():
     """Test with no load"""
     kvar = calculate_capacitor_kvar_required(0, 0.7, 0.95)
     assert kvar is None
 
+
 def test_negative_kw():
     """Test with invalid negative power"""
     kvar = calculate_capacitor_kvar_required(-100, 0.7, 0.95)
     assert kvar is None
+
 
 def test_invalid_pf_range():
     """Test PF out of valid range"""
@@ -436,25 +415,23 @@ def test_invalid_pf_range():
 def test_optimal_pf_finder():
     """Test optimal PF calculation"""
     from utils.tariffs import INDUSTRIAL_LEU_TARIFF
-    
+
     result = calculate_optimal_pf_target(300, 0.7, INDUSTRIAL_LEU_TARIFF)
-    
+
     assert result is not None
-    assert 0.90 <= result['optimal_pf'] <= 0.99
-    assert result['kvar_required'] > 0
-    assert result['annual_savings'] > 0
-    assert result['savings_per_kvar'] > 0
+    assert 0.90 <= result["optimal_pf"] <= 0.99
+    assert result["kvar_required"] > 0
+    assert result["annual_savings"] > 0
+    assert result["savings_per_kvar"] > 0
+
 
 def test_optimal_pf_custom_range():
     """Test optimal PF with custom search range"""
     from utils.tariffs import INDUSTRIAL_LEU_TARIFF
-    
-    result = calculate_optimal_pf_target(
-        300, 0.7, INDUSTRIAL_LEU_TARIFF,
-        min_pf=0.92, max_pf=0.96
-    )
-    
-    assert 0.92 <= result['optimal_pf'] <= 0.96
+
+    result = calculate_optimal_pf_target(300, 0.7, INDUSTRIAL_LEU_TARIFF, min_pf=0.92, max_pf=0.96)
+
+    assert 0.92 <= result["optimal_pf"] <= 0.96
 ```
 
 5. **DataFrame Tests:**
@@ -463,53 +440,45 @@ def test_df_wrapper_basic():
     """Test DataFrame wrapper function"""
     import pandas as pd
     from utils.tariffs import INDUSTRIAL_LEU_TARIFF
-    
-    df = pd.DataFrame({
-        'Total kW': [300, 400, 500],
-        'Average PF': [0.7, 0.75, 0.8]
-    })
-    
-    result = calculate_pf_correction_savings_df(
-        df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95
-    )
-    
+
+    df = pd.DataFrame({"Total kW": [300, 400, 500], "Average PF": [0.7, 0.75, 0.8]})
+
+    result = calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95)
+
     # Check new columns exist
-    assert 'kvar_required' in result.columns
-    assert 'kva_reduction' in result.columns
-    assert 'monthly_savings_eur' in result.columns
-    assert 'annual_savings_eur' in result.columns
-    
+    assert "kvar_required" in result.columns
+    assert "kva_reduction" in result.columns
+    assert "monthly_savings_eur" in result.columns
+    assert "annual_savings_eur" in result.columns
+
     # Check values are reasonable
-    assert (result['kvar_required'] >= 0).all()
-    assert (result['annual_savings_eur'] >= 0).all()
+    assert (result["kvar_required"] >= 0).all()
+    assert (result["annual_savings_eur"] >= 0).all()
+
 
 def test_df_missing_columns():
     """Test DataFrame with missing required columns"""
     import pandas as pd
     from utils.tariffs import INDUSTRIAL_LEU_TARIFF
-    
-    df = pd.DataFrame({'Total kW': [300]})  # Missing PF column
-    
+
+    df = pd.DataFrame({"Total kW": [300]})  # Missing PF column
+
     with pytest.raises(ValueError, match="required columns"):
         calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF)
+
 
 def test_df_with_nan():
     """Test DataFrame with NaN values"""
     import pandas as pd
     from utils.tariffs import INDUSTRIAL_LEU_TARIFF
-    
-    df = pd.DataFrame({
-        'Total kW': [300, np.nan, 500],
-        'Average PF': [0.7, 0.75, np.nan]
-    })
-    
-    result = calculate_pf_correction_savings_df(
-        df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95
-    )
-    
+
+    df = pd.DataFrame({"Total kW": [300, np.nan, 500], "Average PF": [0.7, 0.75, np.nan]})
+
+    result = calculate_pf_correction_savings_df(df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95)
+
     # Rows with NaN should have NaN results
-    assert pd.isna(result.iloc[1]['kvar_required'])
-    assert pd.isna(result.iloc[2]['kvar_required'])
+    assert pd.isna(result.iloc[1]["kvar_required"])
+    assert pd.isna(result.iloc[2]["kvar_required"])
 ```
 
 ## Data Flow & Usage Patterns
@@ -520,7 +489,7 @@ def test_df_with_nan():
 from utils.calculations import (
     calculate_capacitor_kvar_required,
     calculate_kva_reduction,
-    calculate_annual_capacity_savings
+    calculate_annual_capacity_savings,
 )
 from utils.tariffs import INDUSTRIAL_LEU_TARIFF
 
@@ -539,11 +508,9 @@ kva_saved = calculate_kva_reduction(kw, pf_current, pf_target)
 
 # Step 3: Calculate savings
 kva_before = kw / pf_current  # 428.57 kVA
-kva_after = kw / pf_target    # 315.79 kVA
+kva_after = kw / pf_target  # 315.79 kVA
 
-annual_savings = calculate_annual_capacity_savings(
-    kva_before, kva_after, INDUSTRIAL_LEU_TARIFF
-)
+annual_savings = calculate_annual_capacity_savings(kva_before, kva_after, INDUSTRIAL_LEU_TARIFF)
 # Result: €3,917.76/year
 ```
 
@@ -559,7 +526,7 @@ result = calculate_optimal_pf_target(
     pf_current=0.7,
     tariff=INDUSTRIAL_LEU_TARIFF,
     min_pf=0.90,  # Utility minimum requirement
-    max_pf=0.99   # Practical maximum
+    max_pf=0.99,  # Practical maximum
 )
 
 print(f"Optimal target PF: {result['optimal_pf']}")
@@ -585,11 +552,7 @@ from utils.tariffs import INDUSTRIAL_LEU_TARIFF
 # df has columns: timestamp, Total kW, Average PF
 
 # Calculate correction potential for entire dataset
-df_savings = calculate_pf_correction_savings_df(
-    df=df,
-    tariff=INDUSTRIAL_LEU_TARIFF,
-    pf_target=0.95
-)
+df_savings = calculate_pf_correction_savings_df(df=df, tariff=INDUSTRIAL_LEU_TARIFF, pf_target=0.95)
 
 # Analyze results
 print(f"Average capacitor size needed: {df_savings['kvar_required'].mean():.1f} kVAr")
@@ -597,7 +560,7 @@ print(f"Peak capacitor size: {df_savings['kvar_required'].max():.1f} kVAr")
 print(f"Average annual savings: €{df_savings['annual_savings_eur'].mean():,.2f}")
 
 # Find hours where correction is beneficial
-needs_correction = df_savings[df_savings['kvar_required'] > 0]
+needs_correction = df_savings[df_savings["kvar_required"] > 0]
 pct_time = len(needs_correction) / len(df_savings) * 100
 print(f"Correction beneficial {pct_time:.1f}% of the time")
 ```
@@ -612,7 +575,7 @@ from utils.calculations import (
     verify_power_readings_df,
     # New PF correction functions
     calculate_capacitor_kvar_required,
-    calculate_pf_correction_savings_df
+    calculate_pf_correction_savings_df,
 )
 from utils.tariffs import INDUSTRIAL_LEU_TARIFF
 
@@ -621,22 +584,18 @@ verified_df = verify_power_readings_df(df, tolerance=0.02)
 print(f"{verified_df['is_valid'].sum()} / {len(verified_df)} readings are valid")
 
 # Step 2: Calculate correction potential
-savings_df = calculate_pf_correction_savings_df(
-    verified_df,
-    INDUSTRIAL_LEU_TARIFF,
-    pf_target=0.95
-)
+savings_df = calculate_pf_correction_savings_df(verified_df, INDUSTRIAL_LEU_TARIFF, pf_target=0.95)
 
 # Step 3: Visualize before/after power triangle
 row = savings_df.iloc[0]  # Example row
 
 # Current state
-kvar_current = calculate_kvar_from_kw_pf(row['Total kW'], row['Average PF'])
-kva_current = calculate_kva_from_kw_kvar(row['Total kW'], kvar_current)
+kvar_current = calculate_kvar_from_kw_pf(row["Total kW"], row["Average PF"])
+kva_current = calculate_kva_from_kw_kvar(row["Total kW"], kvar_current)
 
 # After correction
-kvar_corrected = kvar_current - row['kvar_required']
-kva_corrected = calculate_kva_from_kw_kvar(row['Total kW'], kvar_corrected)
+kvar_corrected = kvar_current - row["kvar_required"]
+kva_corrected = calculate_kva_from_kw_kvar(row["Total kW"], kvar_corrected)
 
 print(f"Before: {kva_current:.1f} kVA, PF = {row['Average PF']:.3f}")
 print(f"After:  {kva_corrected:.1f} kVA, PF = 0.950")
@@ -671,17 +630,16 @@ print(f"Savings: €{row['annual_savings_eur']:.2f}/year")
 **1. Vectorization (future enhancement):**
 ```python
 # Current approach (row-wise):
-df['kvar_required'] = df.apply(
-    lambda row: calculate_capacitor_kvar_required(
-        row['Total kW'], row['Average PF'], 0.95
-    ), axis=1
+df["kvar_required"] = df.apply(
+    lambda row: calculate_capacitor_kvar_required(row["Total kW"], row["Average PF"], 0.95), axis=1
 )
 
 # Vectorized version (for very large datasets):
 import numpy as np
-theta_current = np.arccos(df['Average PF'].values)
+
+theta_current = np.arccos(df["Average PF"].values)
 theta_target = np.arccos(0.95)
-df['kvar_required'] = df['Total kW'] * (np.tan(theta_current) - np.tan(theta_target))
+df["kvar_required"] = df["Total kW"] * (np.tan(theta_current) - np.tan(theta_target))
 ```
 
 **2. Caching:**
@@ -773,11 +731,9 @@ No new dependencies required.
 INDUSTRIAL_LEU_TARIFF = {
     "name": "Industrial (LEU)",
     "max_import_capacity_kva": 290,
-    
     # Capacity charges (what we're reducing)
     "duos_capacity_charge_per_kva": 2.8948,  # €/kVA/month
     "supplier_capacity_charge_monthly": 826.62,  # Fixed (not kVA-dependent)
-    
     # Other charges (not affected by PF correction)
     "energy_rate": 0.124178,  # €/kWh
     "duos_standing_charge_monthly": 401.41,
