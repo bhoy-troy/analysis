@@ -35,11 +35,40 @@ from utils.calculations import (
 )
 from utils.dynamodb import parse_v2_items, query_energy_v2
 from utils.keycloak_oauth import KeycloakOAuth
-from utils.tariffs import (
-    INDUSTRIAL_LEU_TARIFF,
-    get_time_of_day_category,
-    variable_energy_rate_per_kwh,
-)
+from utils.tariffs import INDUSTRIAL_LEU_TARIFF, get_time_of_day_category
+
+try:
+    from utils.tariffs import variable_energy_rate_per_kwh
+except ImportError:
+    # Deploy may briefly serve a stale utils/tariffs.py; keep a local fallback.
+    def variable_energy_rate_per_kwh(hour: int, tariff: dict | None = None) -> float:
+        if tariff is None:
+            tariff = INDUSTRIAL_LEU_TARIFF
+        tod = get_time_of_day_category(hour, tariff)
+        if tod == "peak":
+            duos = tariff["duos_peak_rate"]
+            tuos = tariff["tuos_day_rate_per_mwh"] / 1000.0
+        elif tod == "day":
+            duos = tariff["duos_day_rate"]
+            tuos = tariff["tuos_day_rate_per_mwh"] / 1000.0
+        else:
+            duos = tariff["duos_night_rate"]
+            tuos = tariff["tuos_night_rate_per_mwh"] / 1000.0
+        ex_vat = (
+            tariff["energy_rate"]
+            + duos
+            + tuos
+            + tariff["demand_network_capacity_per_mwh"] / 1000.0
+            + tariff["imperfections_charge"]
+            + tariff["market_operator_charge"]
+            + tariff["currency_adjustment_charge"]
+            + tariff["capacity_socialisation_charge"]
+            + tariff["eeos_charge"]
+            + tariff["eeos_credit"]
+            + tariff["electricity_tax"]
+        )
+        return ex_vat * (1.0 + tariff["vat_rate"])
+
 
 MIC_DEFAULT = INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"]
 # 69a58037-ff2b-5a9c-8fe2-9adf3d3b08a2
