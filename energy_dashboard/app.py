@@ -35,9 +35,13 @@ from utils.calculations import (
 )
 from utils.dynamodb import parse_v2_items, query_energy_v2
 from utils.keycloak_oauth import KeycloakOAuth
-from utils.tariffs import INDUSTRIAL_LEU_TARIFF
+from utils.tariffs import (
+    INDUSTRIAL_LEU_TARIFF,
+    get_time_of_day_category,
+    variable_energy_rate_per_kwh,
+)
 
-MIC_DEFAULT = 290
+MIC_DEFAULT = INDUSTRIAL_LEU_TARIFF["max_import_capacity_kva"]
 # 69a58037-ff2b-5a9c-8fe2-9adf3d3b08a2
 GATEWAY_ID = "4c0b9d19-8e12-589b-938a-f8c11a3aaab6"  # Fixed gateway ID
 
@@ -465,9 +469,34 @@ load_data = st.sidebar.button("🔄 Refresh Data", width="stretch", type="primar
 
 st.sidebar.markdown("---")
 st.sidebar.header("Configuration")
-MIC = st.sidebar.number_input("MIC (Maximum Import Capacity) kW", value=MIC_DEFAULT, step=10)
-demand_warning_pct = st.sidebar.slider("Demand warning threshold (% of MIC)", 70, 95, 90)
-pf_target = st.sidebar.slider("Power factor target", 0.80, 1.00, 0.90, step=0.01)
+# Persist MIC / PF / warning across reruns (and page refresh within session)
+if "cfg_MIC" not in st.session_state:
+    st.session_state.cfg_MIC = float(MIC_DEFAULT)
+if "cfg_demand_warning_pct" not in st.session_state:
+    st.session_state.cfg_demand_warning_pct = 90
+if "cfg_pf_target" not in st.session_state:
+    st.session_state.cfg_pf_target = 0.90
+
+MIC = st.sidebar.number_input(
+    "MIC (Maximum Import Capacity) kVA",
+    min_value=1.0,
+    step=10.0,
+    key="cfg_MIC",
+    help="Contract MIC is in kVA — compared to rolling 15-min average kVA.",
+)
+demand_warning_pct = st.sidebar.slider(
+    "Demand warning threshold (% of MIC)",
+    70,
+    95,
+    key="cfg_demand_warning_pct",
+)
+pf_target = st.sidebar.slider(
+    "Power factor target",
+    0.80,
+    1.00,
+    step=0.01,
+    key="cfg_pf_target",
+)
 
 # Tariff Information
 st.sidebar.markdown("---")
@@ -610,7 +639,16 @@ if "value" not in raw.columns:
         st.stop()
 
 # ── Pivot: long → wide ────────────────────────────────────────────────────────
-METRICS = ["Total kW", "Total kVA", "Total kVAr", "Average PF", "kWh"]
+METRICS = [
+    "Total kW",
+    "Total kVA",
+    "Total kVAr",
+    "Average PF",
+    "Total kWh (Imported)",  # prefer 30096 for bill-aligned energy
+    "kWh",  # fallback register 30058
+    "kVAh",
+    "kVArh",
+]
 logger.info(f"Pivoting data for metrics: {METRICS}")
 df_filtered = raw[raw["name"].isin(METRICS)].copy()
 
@@ -625,17 +663,29 @@ df = (
 )
 df.columns.name = None
 
-missing = [m for m in METRICS if m not in df.columns]
+core_metrics = ["Total kW", "Total kVA", "Total kVAr", "Average PF"]
+missing = [m for m in core_metrics if m not in df.columns]
 if missing:
     logger.warning(f"Metrics not found in data: {missing}")
     st.warning(f"Metrics not found in data: {missing}")
 
-df = df.dropna(subset=[m for m in METRICS if m in df.columns], how="all")
+df = df.dropna(subset=[m for m in core_metrics if m in df.columns], how="all")
 logger.info(f"Pivoted data shape: {df.shape} (after removing null rows)")
 
-# Rename meter register to avoid clash with derived interval kWh
-if "kWh" in df.columns:
+# Prefer imported kWh register (30096); fall back to 30058
+if "Total kWh (Imported)" in df.columns:
+    df.rename(columns={"Total kWh (Imported)": "Meter Cumulative kWh"}, inplace=True)
+    kwh_source = "Total kWh (Imported) / 30096"
+elif "kWh" in df.columns:
     df.rename(columns={"kWh": "Meter Cumulative kWh"}, inplace=True)
+    kwh_source = "kWh / 30058"
+else:
+    kwh_source = None
+
+# Cumulative apparent / reactive energy for period totals
+for _src, _dst in [("kVAh", "Meter Cumulative kVAh"), ("kVArh", "Meter Cumulative kVArh")]:
+    if _src in df.columns:
+        df.rename(columns={_src: _dst}, inplace=True)
 
 # ── Derive interval kWh from cumulative meter readings ───────────────────────
 METER_ROLLOVER = 1_000_000.0  # Rayleigh RIF-400 rolls over at ~999,999.9 kWh
@@ -661,13 +711,38 @@ if "Meter Cumulative kWh" in df.columns:
     diff = diff.clip(lower=0, upper=MAX_INTERVAL_KWH)
     df["kWh"] = diff
     df.loc[df.index[0], "kWh"] = 0.0
-    logger.info("Computed interval kWh from meter readings (register 30058)")
+    logger.info(f"Computed interval kWh from meter readings ({kwh_source})")
 elif "Total kW" in df.columns:
     # Fallback: approximate from power if meter readings unavailable
     time_diff = df["timestamp"].diff().dt.total_seconds() / 3600
     time_diff = time_diff.clip(lower=0, upper=1)
     df["kWh"] = (df["Total kW"] * time_diff).fillna(0)
     logger.info("Approximated interval kWh from Total kW (meter readings not available)")
+
+# Interval grain from data (median gap between readings)
+_median_secs = df["timestamp"].diff().dt.total_seconds().median()
+if pd.notna(_median_secs) and _median_secs > 0:
+    INTERVAL_MINUTES = max(1, int(round(_median_secs / 60)))
+else:
+    INTERVAL_MINUTES = 5
+INTERVAL_LABEL = f"~{INTERVAL_MINUTES}-min"
+logger.info(f"Detected sampling interval: {INTERVAL_LABEL}")
+
+# Rolling 15-minute average demand (utility-style MD proxy; no MD register on meter map)
+if "Total kW" in df.columns:
+    indexed = df.set_index("timestamp").sort_index()
+    indexed["Demand 15min kW"] = indexed["Total kW"].rolling("15min", min_periods=1).mean()
+    if "Total kVA" in indexed.columns:
+        indexed["Demand 15min kVA"] = indexed["Total kVA"].rolling("15min", min_periods=1).mean()
+    df = indexed.reset_index()
+    logger.info("Computed rolling 15-minute average demand")
+
+# TOU cost per interval (variable charges only — no monthly standing/capacity/PSO)
+if "kWh" in df.columns:
+    df["hour"] = df["timestamp"].dt.hour
+    df["tod"] = df["hour"].map(lambda h: get_time_of_day_category(h, INDUSTRIAL_LEU_TARIFF))
+    df["rate_eur_per_kwh"] = df["hour"].map(lambda h: variable_energy_rate_per_kwh(h, INDUSTRIAL_LEU_TARIFF))
+    df["cost"] = df["kWh"] * df["rate_eur_per_kwh"]
 
 # ── Store data in session state for other pages ──────────────────────────────
 st.session_state.df = df
@@ -756,20 +831,37 @@ with st.sidebar.expander("📥 Download Data"):
     )
 
 # ── KPI tiles (sticky header) ────────────────────────────────────────────────
-peak_kw = df["Total kW"].max() if "Total kW" in df.columns else None
-peak_kva = df["Total kVA"].max() if "Total kVA" in df.columns else None
+# MIC is contractual kVA — compare rolling 15-min average kVA (fallback: kW)
+demand_kva_col = "Demand 15min kVA" if "Demand 15min kVA" in df.columns else None
+demand_kw_col = "Demand 15min kW" if "Demand 15min kW" in df.columns else "Total kW"
+demand_col = demand_kva_col or demand_kw_col  # used for MIC % / charts vs contract
+peak_demand = df[demand_col].max() if demand_col in df.columns else None
+peak_kw = df[demand_kw_col].max() if demand_kw_col in df.columns else None
+peak_kva = df[demand_kva_col].max() if demand_kva_col else None
 avg_pf = df["Average PF"].mean() if "Average PF" in df.columns else None
 total_kwh = df["kWh"].sum() if "kWh" in df.columns else None
-mic_pct = (peak_kw / MIC) * 100 if peak_kw else None
-demand_risk = peak_kw >= (demand_warning_pct / 100 * MIC) if peak_kw else False
+mic_pct = (peak_demand / MIC) * 100 if peak_demand else None
+demand_risk = peak_demand >= (demand_warning_pct / 100 * MIC) if peak_demand else False
 pf_risk = avg_pf < pf_target if avg_pf else False
+mic_unit = "kVA" if demand_kva_col else "kW"
+
+# Period risk summary metrics
+near_mic_pct = None
+below_pf_pct = None
+if demand_col in df.columns and len(df):
+    near_mic_pct = float((df[demand_col] >= (demand_warning_pct / 100 * MIC)).mean() * 100)
+if "Average PF" in df.columns and len(df):
+    below_pf_pct = float((df["Average PF"] < pf_target).mean() * 100)
 
 peak_kw_str = f"{peak_kw:.2f}" if peak_kw else "N/A"
 peak_kva_str = f"{peak_kva:.2f}" if peak_kva else "N/A"
 avg_pf_str = f"{avg_pf:.3f}" if avg_pf else "N/A"
-logger.info(f"KPIs - Peak kW: {peak_kw_str}, Peak kVA: {peak_kva_str}, Avg PF: {avg_pf_str}")
+logger.info(f"KPIs - Peak 15min kW: {peak_kw_str}, Peak 15min kVA: {peak_kva_str}, Avg PF: {avg_pf_str}")
 if demand_risk:
-    logger.warning(f"Demand risk detected: {peak_kw:.1f} kW exceeds {demand_warning_pct}% of MIC ({MIC} kW)")
+    logger.warning(
+        f"Demand risk detected: {peak_demand:.1f} {mic_unit} (15-min avg) exceeds "
+        f"{demand_warning_pct}% of MIC ({MIC} kVA)"
+    )
 if pf_risk:
     logger.warning(f"Power factor risk detected: {avg_pf:.3f} below target {pf_target}")
 
@@ -813,15 +905,15 @@ with st.container(border=True):
             spark1.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
             c1.plotly_chart(spark1, use_container_width=True, key="spark_kwh")
 
-    # KPI 2: Peak Demand with kW sparkline
+    # KPI 2: Peak Demand vs MIC (15-min rolling avg kVA)
     c2.metric(
-        "Peak Demand",
-        f"{peak_kw:.1f} kW" if peak_kw else "N/A",
+        f"Peak Demand (15-min {mic_unit})",
+        f"{peak_demand:.1f} {mic_unit}" if peak_demand else "N/A",
         delta=f"{mic_pct:.0f}% of MIC" if mic_pct else None,
         delta_color="inverse" if demand_risk else "normal",
     )
-    if "Total kW" in df.columns:
-        hourly_peak = df.set_index("timestamp")["Total kW"].resample("h").max()
+    if demand_col in df.columns:
+        hourly_peak = df.set_index("timestamp")[demand_col].resample("h").max()
         if len(hourly_peak) > 1:
             spark2 = go.Figure(
                 go.Scatter(
@@ -841,7 +933,11 @@ with st.container(border=True):
     c3.metric(
         "Avg Power Factor",
         f"{avg_pf:.3f}" if avg_pf else "N/A",
-        delta="Below target" if pf_risk else "On target",
+        delta=(
+            f"{below_pf_pct:.0f}% intervals below"
+            if below_pf_pct is not None and pf_risk
+            else ("On target" if not pf_risk else "Below target")
+        ),
         delta_color="inverse" if pf_risk else "normal",
     )
     if avg_pf:
@@ -877,18 +973,22 @@ with st.container(border=True):
         c3.plotly_chart(gauge, use_container_width=True, key="pf_gauge")
 
     # KPI 4: MIC headroom
-    mic_headroom = (MIC - peak_kw) if peak_kw is not None else None
+    mic_headroom = (MIC - peak_demand) if peak_demand is not None else None
     c4.metric(
         "MIC Headroom",
-        f"{mic_headroom:.0f} kW" if mic_headroom is not None else "N/A",
-        delta=f"MIC {MIC:.0f} kW",
+        f"{mic_headroom:.0f} {mic_unit}" if mic_headroom is not None else "N/A",
+        delta=f"MIC {MIC:.0f} kVA" + (f" · {near_mic_pct:.0f}% time ≥ warn" if near_mic_pct is not None else ""),
         delta_color="off",
     )
 
 if demand_risk:
-    st.warning(f"⚠️ Peak demand {peak_kw:.1f} kW exceeds {demand_warning_pct}% of MIC. Demand penalty risk.")
+    st.warning(f"⚠️ Peak 15-min demand {peak_demand:.1f} {mic_unit} exceeds {demand_warning_pct}% of MIC ({MIC} kVA).")
 if pf_risk:
     st.warning(f"⚠️ Avg PF {avg_pf:.3f} is below target {pf_target}. Reactive charges may apply.")
+if near_mic_pct is not None and near_mic_pct > 0:
+    st.caption(f"Demand at/above warning threshold for {near_mic_pct:.1f}% of samples this period.")
+if below_pf_pct is not None and below_pf_pct > 0:
+    st.caption(f"Power factor below target for {below_pf_pct:.1f}% of samples this period.")
 
 # Phase imbalance warning
 phase_currents = ["Current I1", "Current I2", "Current I3"]
@@ -920,26 +1020,18 @@ tab1, tab2, tab3 = st.tabs(
 
 # ── Tab 1: Usage & Demand ─────────────────────────────────────────────────────
 with tab1:
-    st.subheader(f"Energy profile — kW, kVA, kVAr (MIC: {MIC} kW)")
+    st.subheader(f"Energy profile — power (MIC: {MIC} kVA)")
+    st.caption(
+        f"Instantaneous power at each sample ({INTERVAL_LABEL}). " f"MIC compared to rolling 15-min average {mic_unit}."
+    )
     fig = go.Figure()
 
-    # Add kWh energy usage as bars on secondary y-axis
-    if "kWh" in df.columns:
-        fig.add_trace(
-            go.Bar(
-                x=df["timestamp"],
-                y=df["kWh"],
-                name="Energy (kWh)",
-                marker_color="rgba(34, 197, 94, 0.3)",
-                yaxis="y2",
-            )
-        )
-
-    # Add all power traces
     for col, display_name, dash, width, color in [
-        ("Total kW", "kW Real Power", "solid", 2, "#3B82F6"),
-        ("Total kVA", "kVA Apparent", "solid", 2, None),
-        ("Total kVAr", "kVAr Reactive", "solid", 2, None),
+        ("Total kW", "kW Real Power", "solid", 1.5, "#94A3B8"),
+        ("Total kVA", "kVA Apparent", "solid", 1.5, "#64748B"),
+        ("Demand 15min kVA", "Demand 15-min kVA", "solid", 2.5, "#3B82F6"),
+        ("Demand 15min kW", "Demand 15-min kW", "dot", 1.5, "#22c55e"),
+        ("Total kVAr", "kVAr Reactive", "solid", 1.5, None),
     ]:
         if col in df.columns:
             trace_config = {
@@ -953,12 +1045,9 @@ with tab1:
                 trace_config["line"]["color"] = color
             fig.add_trace(go.Scatter(**trace_config))
 
-    # Calculate threshold for background shading
     threshold = MIC * demand_warning_pct / 100
-
-    # Warning line
     fig.add_hline(
-        y=MIC * demand_warning_pct / 100,
+        y=threshold,
         line_dash="dot",
         line_color="orange",
         annotation_text=f"Warning {demand_warning_pct}%",
@@ -968,16 +1057,16 @@ with tab1:
         y=MIC,
         line_dash="dash",
         line_color="red",
-        annotation_text=f"MIC {MIC} kW",
+        annotation_text=f"MIC {MIC} kVA",
         annotation_position="top right",
     )
 
-    # Shaded background regions where kW > threshold
-    if "Total kW" in df.columns:
+    # Shade where 15-min demand (vs MIC unit) exceeds warning threshold
+    demand_series = df[demand_col] if demand_col in df.columns else None
+    if demand_series is not None:
         in_region = False
         region_start = None
-
-        for ts, flag in zip(df["timestamp"], df["Total kW"] >= threshold, strict=False):
+        for ts, flag in zip(df["timestamp"], demand_series >= threshold, strict=False):
             if flag and not in_region:
                 region_start = ts
                 in_region = True
@@ -989,14 +1078,8 @@ with tab1:
                     opacity=0.10,
                     layer="below",
                     line_width=0,
-                    annotation_text="⚠️",
-                    annotation_position="top left",
-                    annotation_font_size=10,
-                    annotation_font_color="red",
                 )
                 in_region = False
-
-        # Close any open region at end of data
         if in_region:
             fig.add_vrect(
                 x0=region_start,
@@ -1005,66 +1088,90 @@ with tab1:
                 opacity=0.10,
                 layer="below",
                 line_width=0,
-                annotation_text="High demand",
-                annotation_position="top left",
-                annotation_font_size=10,
-                annotation_font_color="red",
             )
 
     fig.update_layout(
         xaxis={"title": "Timestamp", "range": [df["timestamp"].iloc[0], df["timestamp"].iloc[-1]]},
         yaxis={"title": "Power (kW / kVA / kVAr)"},
-        yaxis2={"title": "Energy (kWh)", "overlaying": "y", "side": "right", "showgrid": False},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         hovermode="x unified",
-        bargap=0.1,
     )
     st.plotly_chart(fig, width="stretch")
 
     # Energy usage bar chart with resolution selector
     st.markdown("---")
     st.subheader("Energy Usage")
+    st.caption(
+        f"Interval energy from meter diffs (sample grain {INTERVAL_LABEL}). "
+        "Cost uses day/night/peak variable rates + VAT (excludes monthly standing/capacity/PSO)."
+    )
 
     if "kWh" in df.columns:
+        resolution_options = [INTERVAL_LABEL, "Daily", "Weekly"]
         resolution = st.radio(
             "Resolution",
-            ["15-Minute", "Daily", "Weekly"],
+            resolution_options,
+            index=1,  # default Daily
             horizontal=True,
             key="energy_resolution",
         )
 
-        if resolution == "15-Minute":
-            plot_df = df[["timestamp", "kWh"]].copy()
+        base = (
+            df[["timestamp", "kWh", "cost", "tod"]].copy() if "cost" in df.columns else df[["timestamp", "kWh"]].copy()
+        )
+        if "cost" not in base.columns:
+            base["cost"] = 0.0
+            base["tod"] = "day"
+
+        if resolution == INTERVAL_LABEL:
+            plot_df = base.copy()
             x_title = "Timestamp"
-            y_label = "kWh per 15 min"
+            y_label = f"kWh per {INTERVAL_LABEL}"
+            color_col = "tod"
         elif resolution == "Daily":
-            plot_df = df[["timestamp", "kWh"]].copy()
-            plot_df["date"] = plot_df["timestamp"].dt.date
-            plot_df = plot_df.groupby("date", as_index=False)["kWh"].sum()
+            plot_df = (
+                base.assign(date=base["timestamp"].dt.date)
+                .groupby("date", as_index=False)
+                .agg(kWh=("kWh", "sum"), cost=("cost", "sum"))
+            )
             plot_df["timestamp"] = pd.to_datetime(plot_df["date"])
             x_title = "Date"
             y_label = "kWh per day"
+            color_col = None
         else:  # Weekly
-            plot_df = df[["timestamp", "kWh"]].copy()
+            plot_df = base.copy()
             plot_df["week_start"] = plot_df["timestamp"].dt.to_period("W").apply(lambda p: p.start_time)
-            plot_df = plot_df.groupby("week_start", as_index=False)["kWh"].sum()
+            plot_df = plot_df.groupby("week_start", as_index=False).agg(kWh=("kWh", "sum"), cost=("cost", "sum"))
             plot_df["timestamp"] = plot_df["week_start"]
             x_title = "Week Starting"
             y_label = "kWh per week"
+            color_col = None
 
-        # Estimate cost per interval using all-in energy rate
-        energy_rate = INDUSTRIAL_LEU_TARIFF["energy_rate"]
-        plot_df["cost"] = plot_df["kWh"] * energy_rate
-
+        tod_colors = {"peak": "#EF4444", "day": "#3B82F6", "night": "#8B5CF6"}
         fig_interval = go.Figure()
-        fig_interval.add_trace(
-            go.Bar(
-                x=plot_df["timestamp"],
-                y=plot_df["kWh"],
-                name=y_label,
-                marker_color="#3B82F6",
+        if color_col and color_col in plot_df.columns:
+            for tod_name, tod_color in tod_colors.items():
+                subset = plot_df[plot_df["tod"] == tod_name]
+                if subset.empty:
+                    continue
+                fig_interval.add_trace(
+                    go.Bar(
+                        x=subset["timestamp"],
+                        y=subset["kWh"],
+                        name=tod_name.capitalize(),
+                        marker_color=tod_color,
+                    )
+                )
+            fig_interval.update_layout(barmode="stack")
+        else:
+            fig_interval.add_trace(
+                go.Bar(
+                    x=plot_df["timestamp"],
+                    y=plot_df["kWh"],
+                    name=y_label,
+                    marker_color="#3B82F6",
+                )
             )
-        )
         fig_interval.add_trace(
             go.Scatter(
                 x=plot_df["timestamp"],
@@ -1088,18 +1195,35 @@ with tab1:
         total_kwh_period = df["kWh"].sum()
         avg_kwh = plot_df["kWh"].mean()
         max_kwh = plot_df["kWh"].max()
-        est_cost = plot_df["cost"].sum()
+        est_cost = float(df["cost"].sum()) if "cost" in df.columns else float(plot_df["cost"].sum())
         max_kwh_time = plot_df.loc[plot_df["kWh"].idxmax(), "timestamp"] if max_kwh > 0 else None
         col1.metric("Total Energy", f"{total_kwh_period:,.1f} kWh")
-        col2.metric("Est. Cost", f"€{est_cost:,.2f}")
+        col2.metric("Est. Variable Cost", f"€{est_cost:,.2f}")
         col3.metric(f"Avg per {resolution}", f"{avg_kwh:.2f} kWh")
         col4.metric(f"Peak {resolution}", f"{max_kwh:.2f} kWh")
-        if resolution == "15-Minute":
+        if resolution == INTERVAL_LABEL:
             col5.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d %H:%M") if max_kwh_time else "N/A")
         else:
             col5.metric("Peak At", max_kwh_time.strftime("%Y-%m-%d") if max_kwh_time else "N/A")
+
+        # TOU split
+        if "tod" in df.columns and "cost" in df.columns:
+            tou = df.groupby("tod").agg(kWh=("kWh", "sum"), cost=("cost", "sum"))
+            t1, t2, t3 = st.columns(3)
+            for col, key, label in [
+                (t1, "peak", "Peak"),
+                (t2, "day", "Day"),
+                (t3, "night", "Night"),
+            ]:
+                if key in tou.index:
+                    col.metric(
+                        f"{label} kWh / €",
+                        f"{tou.loc[key, 'kWh']:,.0f} kWh",
+                        delta=f"€{tou.loc[key, 'cost']:,.2f}",
+                        delta_color="off",
+                    )
     else:
-        st.warning("No kWh meter data available (register 30096).")
+        st.warning("No kWh meter data available.")
     # Hourly Summary Table
     st.markdown("---")
     st.subheader("⏰ Hourly Energy Summary")
@@ -1559,13 +1683,14 @@ with tab1:
         total_kwh_cum = df_cumulative["Period Cumulative kWh"].iloc[-1]
         days_elapsed = (df["timestamp"].max() - df["timestamp"].min()).days
         avg_daily_kwh = total_kwh_cum / days_elapsed if days_elapsed > 0 else 0
-        est_total_cost = total_kwh_cum * INDUSTRIAL_LEU_TARIFF["energy_rate"]
+        est_total_cost = float(df["cost"].sum()) if "cost" in df.columns else 0.0
+        avg_daily_cost = est_total_cost / days_elapsed if days_elapsed > 0 else 0.0
 
         today_date = datetime.now(UTC).date()
         days_in_month = calendar.monthrange(today_date.year, today_date.month)[1]
         days_remaining = days_in_month - today_date.day
         projected_kwh = total_kwh_cum + (avg_daily_kwh * days_remaining)
-        projected_cost = projected_kwh * INDUSTRIAL_LEU_TARIFF["energy_rate"]
+        projected_cost = est_total_cost + (avg_daily_cost * days_remaining)
 
         col1, col2, col3, col4 = st.columns(4)
         col1.metric("Total Energy", f"{total_kwh_cum:,.0f} kWh")
@@ -1615,21 +1740,23 @@ with tab1:
         st.markdown("---")
         st.markdown("## Peak Demand Analysis")
 
-        st.subheader("Hourly peak demand vs MIC")
-        df["hour"] = df["timestamp"].dt.hour
-        hourly_peak = df.groupby("hour")["Total kW"].max().reset_index()
-        hourly_peak.columns = ["Hour", "Peak kW"]
-        hourly_peak["Status"] = hourly_peak["Peak kW"].apply(
+        st.subheader(f"Hourly peak demand vs MIC (15-min avg {mic_unit})")
+        if "hour" not in df.columns:
+            df["hour"] = df["timestamp"].dt.hour
+        hourly_peak = df.groupby("hour")[demand_col].max().reset_index()
+        peak_label = f"Peak {mic_unit}"
+        hourly_peak.columns = ["Hour", peak_label]
+        hourly_peak["Status"] = hourly_peak[peak_label].apply(
             lambda v: "Over Warning" if v >= MIC * demand_warning_pct / 100 else "Normal"
         )
         fig3 = px.bar(
             hourly_peak,
             x="Hour",
-            y="Peak kW",
+            y=peak_label,
             color="Status",
             color_discrete_map={"Over Warning": "#EF4444", "Normal": "#3B82F6"},
         )
-        fig3.add_hline(y=MIC, line_dash="dot", line_color="red", annotation_text=f"MIC {MIC} kW")
+        fig3.add_hline(y=MIC, line_dash="dot", line_color="red", annotation_text=f"MIC {MIC} kVA")
         fig3.add_hline(
             y=MIC * demand_warning_pct / 100,
             line_dash="dot",
@@ -1638,262 +1765,262 @@ with tab1:
         )
         fig3.update_layout(
             xaxis={"title": "Hour of Day", "dtick": 1},
-            yaxis={"title": "Peak kW", "range": [0, MIC * 1.15], "dtick": 50},
+            yaxis={"title": peak_label, "range": [0, MIC * 1.15], "dtick": 50},
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
         )
         st.plotly_chart(fig3, width="stretch")
-        st.markdown("---")
-        st.markdown("## Load Profile Analysis")
 
-        # Add time-based columns
-        df_profile = df.copy()
-        df_profile["hour"] = df_profile["timestamp"].dt.hour
-        df_profile["day_of_week"] = df_profile["timestamp"].dt.dayofweek
-        df_profile["day_name"] = df_profile["timestamp"].dt.day_name()
-        df_profile["is_weekend"] = df_profile["day_of_week"].isin([5, 6])
+        with st.expander("Load profiles & duration curve", expanded=False):
 
-        # 1. Average Hourly Load Profile (24-hour pattern)
-        st.markdown("### 📈 24-Hour Load Profile")
+            # Add time-based columns
+            df_profile = df.copy()
+            df_profile["hour"] = df_profile["timestamp"].dt.hour
+            df_profile["day_of_week"] = df_profile["timestamp"].dt.dayofweek
+            df_profile["day_name"] = df_profile["timestamp"].dt.day_name()
+            df_profile["is_weekend"] = df_profile["day_of_week"].isin([5, 6])
 
-        hourly_avg = df_profile.groupby("hour")["Total kW"].agg(["mean", "min", "max"]).reset_index()
+            # 1. Average Hourly Load Profile (24-hour pattern)
+            st.markdown("### 📈 24-Hour Load Profile")
 
-        fig_hourly = go.Figure()
+            hourly_avg = df_profile.groupby("hour")["Total kW"].agg(["mean", "min", "max"]).reset_index()
 
-        # Add shaded area for min-max range
-        fig_hourly.add_trace(
-            go.Scatter(
-                x=hourly_avg["hour"],
-                y=hourly_avg["max"],
-                fill=None,
-                mode="lines",
-                line={"color": "rgba(59, 130, 246, 0.1)"},
-                showlegend=False,
-                hoverinfo="skip",
-            )
-        )
+            fig_hourly = go.Figure()
 
-        fig_hourly.add_trace(
-            go.Scatter(
-                x=hourly_avg["hour"],
-                y=hourly_avg["min"],
-                fill="tonexty",
-                mode="lines",
-                line={"color": "rgba(59, 130, 246, 0.1)"},
-                fillcolor="rgba(59, 130, 246, 0.2)",
-                name="Min-Max Range",
-            )
-        )
-
-        # Average line
-        fig_hourly.add_trace(
-            go.Scatter(
-                x=hourly_avg["hour"],
-                y=hourly_avg["mean"],
-                mode="lines+markers",
-                name="Average Load",
-                line={"color": "#3B82F6", "width": 3},
-                marker={"size": 6},
-            )
-        )
-
-        # Add peak/off-peak background shading
-        # Day hours: 8-23, Night hours: 23-8
-        fig_hourly.add_vrect(
-            x0=8,
-            x1=23,
-            fillcolor="rgba(255, 200, 0, 0.1)",
-            layer="below",
-            line_width=0,
-            annotation_text="Day Rate (08:00-23:00)",
-            annotation_position="top left",
-        )
-
-        fig_hourly.add_vrect(
-            x0=23,
-            x1=24,
-            fillcolor="rgba(59, 130, 246, 0.1)",
-            layer="below",
-            line_width=0,
-        )
-
-        fig_hourly.add_vrect(
-            x0=0,
-            x1=8,
-            fillcolor="rgba(59, 130, 246, 0.1)",
-            layer="below",
-            line_width=0,
-            annotation_text="Night Rate (23:00-08:00)",
-            annotation_position="top right",
-        )
-
-        fig_hourly.update_layout(
-            xaxis={
-                "title": "Hour of Day",
-                "dtick": 1,
-                "range": [-0.5, 23.5],
-            },
-            yaxis={"title": "Power (kW)"},
-            hovermode="x unified",
-            height=400,
-            legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
-        )
-
-        st.plotly_chart(fig_hourly, width="stretch")
-
-        # Show key insights
-        peak_hour = hourly_avg.loc[hourly_avg["mean"].idxmax(), "hour"]
-        peak_load = hourly_avg["mean"].max()
-        min_hour = hourly_avg.loc[hourly_avg["mean"].idxmin(), "hour"]
-        min_load = hourly_avg["mean"].min()
-
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Peak Hour", f"{int(peak_hour):02d}:00")
-        col2.metric("Peak Load", f"{peak_load:.1f} kW")
-        col3.metric("Minimum Hour", f"{int(min_hour):02d}:00")
-        col4.metric("Minimum Load", f"{min_load:.1f} kW")
-
-        # 2. Weekday vs Weekend Comparison
-        st.markdown("---")
-        st.markdown("### 📊 Weekday vs Weekend Pattern")
-
-        weekday_profile = df_profile[~df_profile["is_weekend"]].groupby("hour")["Total kW"].mean().reset_index()
-        weekend_profile = df_profile[df_profile["is_weekend"]].groupby("hour")["Total kW"].mean().reset_index()
-
-        fig_week = go.Figure()
-
-        fig_week.add_trace(
-            go.Scatter(
-                x=weekday_profile["hour"],
-                y=weekday_profile["Total kW"],
-                mode="lines+markers",
-                name="Weekday Average",
-                line={"color": "#3B82F6", "width": 3},
-                marker={"size": 6},
-            )
-        )
-
-        if len(weekend_profile) > 0:
-            fig_week.add_trace(
+            # Add shaded area for min-max range
+            fig_hourly.add_trace(
                 go.Scatter(
-                    x=weekend_profile["hour"],
-                    y=weekend_profile["Total kW"],
+                    x=hourly_avg["hour"],
+                    y=hourly_avg["max"],
+                    fill=None,
+                    mode="lines",
+                    line={"color": "rgba(59, 130, 246, 0.1)"},
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
+            )
+
+            fig_hourly.add_trace(
+                go.Scatter(
+                    x=hourly_avg["hour"],
+                    y=hourly_avg["min"],
+                    fill="tonexty",
+                    mode="lines",
+                    line={"color": "rgba(59, 130, 246, 0.1)"},
+                    fillcolor="rgba(59, 130, 246, 0.2)",
+                    name="Min-Max Range",
+                )
+            )
+
+            # Average line
+            fig_hourly.add_trace(
+                go.Scatter(
+                    x=hourly_avg["hour"],
+                    y=hourly_avg["mean"],
                     mode="lines+markers",
-                    name="Weekend Average",
-                    line={"color": "#10B981", "width": 3, "dash": "dash"},
+                    name="Average Load",
+                    line={"color": "#3B82F6", "width": 3},
                     marker={"size": 6},
                 )
             )
 
-        fig_week.update_layout(
-            xaxis={"title": "Hour of Day", "dtick": 1},
-            yaxis={"title": "Power (kW)"},
-            hovermode="x unified",
-            height=400,
-            legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
-        )
+            # Add peak/off-peak background shading
+            # Day hours: 8-23, Night hours: 23-8
+            fig_hourly.add_vrect(
+                x0=8,
+                x1=23,
+                fillcolor="rgba(255, 200, 0, 0.1)",
+                layer="below",
+                line_width=0,
+                annotation_text="Day Rate (08:00-23:00)",
+                annotation_position="top left",
+            )
 
-        st.plotly_chart(fig_week, width="stretch")
+            fig_hourly.add_vrect(
+                x0=23,
+                x1=24,
+                fillcolor="rgba(59, 130, 246, 0.1)",
+                layer="below",
+                line_width=0,
+            )
 
-        # Comparison metrics
-        weekday_avg = df_profile[~df_profile["is_weekend"]]["Total kW"].mean()
-        weekend_avg = df_profile[df_profile["is_weekend"]]["Total kW"].mean()
+            fig_hourly.add_vrect(
+                x0=0,
+                x1=8,
+                fillcolor="rgba(59, 130, 246, 0.1)",
+                layer="below",
+                line_width=0,
+                annotation_text="Night Rate (23:00-08:00)",
+                annotation_position="top right",
+            )
 
-        col1, col2, col3 = st.columns(3)
-        col1.metric("Avg Weekday Load", f"{weekday_avg:.1f} kW")
-        col2.metric("Avg Weekend Load", f"{weekend_avg:.1f} kW")
-        if weekend_avg > 0:
-            diff_pct = ((weekday_avg - weekend_avg) / weekend_avg) * 100
-            col3.metric("Weekday vs Weekend", f"{diff_pct:+.1f}%")
+            fig_hourly.update_layout(
+                xaxis={
+                    "title": "Hour of Day",
+                    "dtick": 1,
+                    "range": [-0.5, 23.5],
+                },
+                yaxis={"title": "Power (kW)"},
+                hovermode="x unified",
+                height=400,
+                legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
+            )
 
-        # 3. Day-of-Week Breakdown
-        st.markdown("---")
-        st.markdown("### 📅 Load by Day of Week")
+            st.plotly_chart(fig_hourly, width="stretch")
 
-        day_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+            # Show key insights
+            peak_hour = hourly_avg.loc[hourly_avg["mean"].idxmax(), "hour"]
+            peak_load = hourly_avg["mean"].max()
+            min_hour = hourly_avg.loc[hourly_avg["mean"].idxmin(), "hour"]
+            min_load = hourly_avg["mean"].min()
 
-        fig_daily = go.Figure()
+            col1, col2, col3, col4 = st.columns(4)
+            col1.metric("Peak Hour", f"{int(peak_hour):02d}:00")
+            col2.metric("Peak Load", f"{peak_load:.1f} kW")
+            col3.metric("Minimum Hour", f"{int(min_hour):02d}:00")
+            col4.metric("Minimum Load", f"{min_load:.1f} kW")
 
-        # Add box plot for each day of week
-        for day in day_order:
-            day_data = df_profile[df_profile["day_name"] == day]["Total kW"]
-            is_weekend = day in ["Saturday", "Sunday"]
+            # 2. Weekday vs Weekend Comparison
+            st.markdown("---")
+            st.markdown("### 📊 Weekday vs Weekend Pattern")
 
-            fig_daily.add_trace(
-                go.Box(
-                    y=day_data,
-                    name=day,
-                    marker_color="#10B981" if is_weekend else "#3B82F6",
-                    boxmean="sd",  # Show mean and standard deviation
+            weekday_profile = df_profile[~df_profile["is_weekend"]].groupby("hour")["Total kW"].mean().reset_index()
+            weekend_profile = df_profile[df_profile["is_weekend"]].groupby("hour")["Total kW"].mean().reset_index()
+
+            fig_week = go.Figure()
+
+            fig_week.add_trace(
+                go.Scatter(
+                    x=weekday_profile["hour"],
+                    y=weekday_profile["Total kW"],
+                    mode="lines+markers",
+                    name="Weekday Average",
+                    line={"color": "#3B82F6", "width": 3},
+                    marker={"size": 6},
                 )
             )
 
-        fig_daily.update_layout(
-            xaxis={"title": "Day of Week"},
-            yaxis={"title": "Power (kW)"},
-            height=450,
-            showlegend=False,
-        )
+            if len(weekend_profile) > 0:
+                fig_week.add_trace(
+                    go.Scatter(
+                        x=weekend_profile["hour"],
+                        y=weekend_profile["Total kW"],
+                        mode="lines+markers",
+                        name="Weekend Average",
+                        line={"color": "#10B981", "width": 3, "dash": "dash"},
+                        marker={"size": 6},
+                    )
+                )
 
-        st.plotly_chart(fig_daily, width="stretch")
-
-        # Load Duration Curve
-        st.markdown("---")
-        st.markdown("### 📊 Load Duration Curve")
-        st.markdown("Shows what percentage of time the facility operates at each power level.")
-
-        # Sort kW values in descending order
-        kw_sorted = df["Total kW"].sort_values(ascending=False).reset_index(drop=True)
-        kw_sorted_pct = (kw_sorted.index / len(kw_sorted)) * 100
-
-        fig_duration = go.Figure()
-
-        fig_duration.add_trace(
-            go.Scatter(
-                x=kw_sorted_pct,
-                y=kw_sorted,
-                name="Load",
-                fill="tozeroy",
-                line={"color": "#3B82F6", "width": 2},
+            fig_week.update_layout(
+                xaxis={"title": "Hour of Day", "dtick": 1},
+                yaxis={"title": "Power (kW)"},
+                hovermode="x unified",
+                height=400,
+                legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "center", "x": 0.5},
             )
-        )
 
-        # Add MIC line
-        fig_duration.add_hline(
-            y=MIC,
-            line_dash="dash",
-            line_color="red",
-            annotation_text=f"MIC ({MIC} kW)",
-            annotation_position="right",
-        )
+            st.plotly_chart(fig_week, width="stretch")
 
-        # Add quartile markers
-        q1 = kw_sorted.quantile(0.75)  # 25% of time above this
-        q2 = kw_sorted.quantile(0.50)  # 50% of time above this (median)
-        q3 = kw_sorted.quantile(0.25)  # 75% of time above this
+            # Comparison metrics
+            weekday_avg = df_profile[~df_profile["is_weekend"]]["Total kW"].mean()
+            weekend_avg = df_profile[df_profile["is_weekend"]]["Total kW"].mean()
 
-        fig_duration.add_hline(y=q1, line_dash="dot", line_color="gray", opacity=0.5)
-        fig_duration.add_hline(y=q2, line_dash="dot", line_color="gray", opacity=0.5)
-        fig_duration.add_hline(y=q3, line_dash="dot", line_color="gray", opacity=0.5)
+            col1, col2, col3 = st.columns(3)
+            col1.metric("Avg Weekday Load", f"{weekday_avg:.1f} kW")
+            col2.metric("Avg Weekend Load", f"{weekend_avg:.1f} kW")
+            if weekend_avg > 0:
+                diff_pct = ((weekday_avg - weekend_avg) / weekend_avg) * 100
+                col3.metric("Weekday vs Weekend", f"{diff_pct:+.1f}%")
 
-        fig_duration.update_layout(
-            xaxis={"title": "Percent of Time (%)", "range": [0, 100]},
-            yaxis={"title": "Power (kW)"},
-            height=400,
-            hovermode="closest",
-        )
+            # 3. Day-of-Week Breakdown
+            st.markdown("---")
+            st.markdown("### 📅 Load by Day of Week")
 
-        st.plotly_chart(fig_duration, use_container_width=True)
+            day_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
-        # Show key metrics
-        col1, col2, col3, col4 = st.columns(4)
-        with col1:
-            st.metric("Peak Load", f"{kw_sorted.max():.1f} kW")
-        with col2:
-            st.metric("75th %ile", f"{q1:.1f} kW", help="25% of time above this level")
-        with col3:
-            st.metric("Median Load", f"{q2:.1f} kW", help="50% of time above this level")
-        with col4:
-            st.metric("Base Load", f"{kw_sorted.min():.1f} kW")
+            fig_daily = go.Figure()
+
+            # Add box plot for each day of week
+            for day in day_order:
+                day_data = df_profile[df_profile["day_name"] == day]["Total kW"]
+                is_weekend = day in ["Saturday", "Sunday"]
+
+                fig_daily.add_trace(
+                    go.Box(
+                        y=day_data,
+                        name=day,
+                        marker_color="#10B981" if is_weekend else "#3B82F6",
+                        boxmean="sd",  # Show mean and standard deviation
+                    )
+                )
+
+            fig_daily.update_layout(
+                xaxis={"title": "Day of Week"},
+                yaxis={"title": "Power (kW)"},
+                height=450,
+                showlegend=False,
+            )
+
+            st.plotly_chart(fig_daily, width="stretch")
+
+            # Load Duration Curve
+            st.markdown("---")
+            st.markdown("### 📊 Load Duration Curve")
+            st.markdown("Shows what percentage of time the facility operates at each power level.")
+
+            # Sort kW values in descending order
+            kw_sorted = df["Total kW"].sort_values(ascending=False).reset_index(drop=True)
+            kw_sorted_pct = (kw_sorted.index / len(kw_sorted)) * 100
+
+            fig_duration = go.Figure()
+
+            fig_duration.add_trace(
+                go.Scatter(
+                    x=kw_sorted_pct,
+                    y=kw_sorted,
+                    name="Load",
+                    fill="tozeroy",
+                    line={"color": "#3B82F6", "width": 2},
+                )
+            )
+
+            # Add MIC line
+            fig_duration.add_hline(
+                y=MIC,
+                line_dash="dash",
+                line_color="red",
+                annotation_text=f"MIC ({MIC} kW)",
+                annotation_position="right",
+            )
+
+            # Add quartile markers
+            q1 = kw_sorted.quantile(0.75)  # 25% of time above this
+            q2 = kw_sorted.quantile(0.50)  # 50% of time above this (median)
+            q3 = kw_sorted.quantile(0.25)  # 75% of time above this
+
+            fig_duration.add_hline(y=q1, line_dash="dot", line_color="gray", opacity=0.5)
+            fig_duration.add_hline(y=q2, line_dash="dot", line_color="gray", opacity=0.5)
+            fig_duration.add_hline(y=q3, line_dash="dot", line_color="gray", opacity=0.5)
+
+            fig_duration.update_layout(
+                xaxis={"title": "Percent of Time (%)", "range": [0, 100]},
+                yaxis={"title": "Power (kW)"},
+                height=400,
+                hovermode="closest",
+            )
+
+            st.plotly_chart(fig_duration, use_container_width=True)
+
+            # Show key metrics
+            col1, col2, col3, col4 = st.columns(4)
+            with col1:
+                st.metric("Peak Load", f"{kw_sorted.max():.1f} kW")
+            with col2:
+                st.metric("75th %ile", f"{q1:.1f} kW", help="25% of time above this level")
+            with col3:
+                st.metric("Median Load", f"{q2:.1f} kW", help="50% of time above this level")
+            with col4:
+                st.metric("Base Load", f"{kw_sorted.min():.1f} kW")
 
     else:
         st.info("Total kW data not available for demand/load analysis.")
@@ -1960,6 +2087,58 @@ with tab2:
             st.info("Need Total kW and Average PF for correction estimate.")
     else:
         st.info("Average PF not available in loaded data.")
+
+    st.markdown("---")
+    st.subheader("Apparent / reactive energy (period)")
+    e1, e2, e3 = st.columns(3)
+    e1.metric("Active energy", f"{total_kwh:,.0f} kWh" if total_kwh is not None else "N/A")
+    if "Meter Cumulative kVAh" in df.columns:
+        kvah = float(df["Meter Cumulative kVAh"].iloc[-1] - df["Meter Cumulative kVAh"].iloc[0])
+        e2.metric("Apparent energy", f"{max(kvah, 0):,.0f} kVAh")
+    else:
+        e2.metric("Apparent energy", "N/A")
+    if "Meter Cumulative kVArh" in df.columns:
+        kvarh = float(df["Meter Cumulative kVArh"].iloc[-1] - df["Meter Cumulative kVArh"].iloc[0])
+        e3.metric("Reactive energy", f"{max(kvarh, 0):,.0f} kVArh")
+    else:
+        e3.metric("Reactive energy", "N/A")
+
+    st.markdown("---")
+    st.subheader("Phase balance")
+    phase_names = {
+        "current": ["Current I1", "Current I2", "Current I3"],
+        "voltage": ["Voltage V1N", "Voltage V2N", "Voltage V3N"],
+        "power": ["kW1", "kW2", "kW3"],
+    }
+    phase_tabs = st.tabs(["Current", "Voltage", "Power"])
+    for tab, key in zip(phase_tabs, ["current", "voltage", "power"], strict=True):
+        with tab:
+            names = phase_names[key]
+            pdata = raw[raw["name"].isin(names)].copy()
+            if pdata.empty:
+                st.info(f"No {' / '.join(names)} in loaded data.")
+                continue
+            wide = (
+                pdata.groupby(["timestamp", "name"])["value"]
+                .mean()
+                .reset_index()
+                .pivot(index="timestamp", columns="name", values="value")
+                .sort_index()
+            )
+            fig_ph = go.Figure()
+            for col in names:
+                if col in wide.columns:
+                    fig_ph.add_trace(go.Scatter(x=wide.index, y=wide[col], name=col, mode="lines"))
+            fig_ph.update_layout(hovermode="x unified", height=320, legend={"orientation": "h"})
+            st.plotly_chart(fig_ph, use_container_width=True)
+            avgs = {c: wide[c].mean() for c in names if c in wide.columns}
+            if len(avgs) == 3:
+                mean_v = sum(avgs.values()) / 3
+                if mean_v > 0:
+                    imb = max(abs(v - mean_v) / mean_v * 100 for v in avgs.values())
+                    st.caption(
+                        f"Avg imbalance vs mean: {imb:.1f}% — " + ", ".join(f"{k}={v:.1f}" for k, v in avgs.items())
+                    )
 
     st.markdown("---")
     st.header("🔬 Power Quality — Total Harmonic Distortion")

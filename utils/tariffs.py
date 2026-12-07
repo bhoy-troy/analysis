@@ -187,6 +187,41 @@ def get_time_of_day_category(hour, tariff):
         return "night"
 
 
+def variable_energy_rate_per_kwh(hour: int, tariff: dict | None = None) -> float:
+    """
+    Variable all-in €/kWh for a clock hour (excludes monthly standing/capacity/PSO).
+
+    Includes energy, DUoS TOU, TUoS, market charges, tax, and VAT.
+    """
+    if tariff is None:
+        tariff = INDUSTRIAL_LEU_TARIFF
+    tod = get_time_of_day_category(hour, tariff)
+    if tod == "peak":
+        duos = tariff["duos_peak_rate"]
+        tuos = tariff["tuos_day_rate_per_mwh"] / 1000.0
+    elif tod == "day":
+        duos = tariff["duos_day_rate"]
+        tuos = tariff["tuos_day_rate_per_mwh"] / 1000.0
+    else:
+        duos = tariff["duos_night_rate"]
+        tuos = tariff["tuos_night_rate_per_mwh"] / 1000.0
+
+    ex_vat = (
+        tariff["energy_rate"]
+        + duos
+        + tuos
+        + tariff["demand_network_capacity_per_mwh"] / 1000.0
+        + tariff["imperfections_charge"]
+        + tariff["market_operator_charge"]
+        + tariff["currency_adjustment_charge"]
+        + tariff["capacity_socialisation_charge"]
+        + tariff["eeos_charge"]
+        + tariff["eeos_credit"]
+        + tariff["electricity_tax"]
+    )
+    return ex_vat * (1.0 + tariff["vat_rate"])
+
+
 def calculate_detailed_cost_breakdown(df, tariff=INDUSTRIAL_LEU_TARIFF, days_in_period=30):
     """
     Calculate detailed cost breakdown from energy consumption DataFrame.
